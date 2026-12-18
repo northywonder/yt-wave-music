@@ -190,8 +190,7 @@ Thank you for your support!
 | **One-Click Auto-Updater** | — | ✅ |
 
 ### How to Activate YT Wave Pro
-1. Get a **`YTW-XXXX-XXXX-XXXX`** license key (one-time **\$2 USD**).
-   - **Crypto (`USDT` / `TRX` — `TRC20`)**: Send **\$2** to `TGDoHF1M3GgmZhuGWW9odNDRuXGV88Eb2e` and message the author (GitHub Issue / DM) with your transaction hash (TXID) to receive your personal key.
+1. Get a **`YTW-XXXX-XXXX-XXXX`** license key (one-time **\$2 USD** / via **Shopier** — coming soon).
 2. Open **YT Wave Music → Settings → YT Wave Pro** *(or click the **Friends** icon in the top bar)*.
 3. Paste your license key and click **Activate**. Keys are verified securely online against Supabase and stay linked to your device.
 
