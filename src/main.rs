@@ -695,6 +695,7 @@ mod bt_battery {
         let ble_state_wd = ble_state.clone();
         let ble_name = bt_name.clone();
         let ble_name_wd = bt_name.clone();
+        let audio_cache_cb = audio_cache.clone();
         let audio_cache_wd = audio_cache.clone();
         let pro_flag_pnp = pro_flag.clone();
         std::thread::spawn(move || {
@@ -785,6 +786,15 @@ mod bt_battery {
                         .map(|g| g.clone())
                         .unwrap_or_else(|_| "AirPods".to_string());
 
+                    // Ignore stray BLE packets if no Bluetooth audio output device is connected
+                    let bt_connected = audio_cache_cb
+                        .lock()
+                        .map(|list| super::audio_devices::has_bt_output_in_list(&list, &dev_name))
+                        .unwrap_or(false);
+                    if !bt_connected {
+                        continue;
+                    }
+
                     let label = match (left, right, case_bat) {
                         (Some(l), Some(r), Some(c)) => {
                             format!("{}  ·  L: {}%  R: {}%  ·  Case: {}%", dev_name, l, r, c)
@@ -826,7 +836,6 @@ mod bt_battery {
 
             if watcher.Received(&handler).is_ok() {
                 let _ = watcher.Start();
-                let mut had_bt_endpoint = false;
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                     let now_ms = now_unix_ms();
@@ -838,12 +847,9 @@ mod bt_battery {
                         .lock()
                         .map(|list| super::audio_devices::has_bt_output_in_list(&list, &dev_hint))
                         .unwrap_or(false);
-                    if bt_ep_present {
-                        had_bt_endpoint = true;
-                    }
                     let became_stale = if let Ok(mut st) = ble_state_wd.lock() {
                         let timed_out = st.active && now_ms.saturating_sub(st.last_seen_ms) > BLE_STALE_MS;
-                        let ep_lost = st.active && had_bt_endpoint && !bt_ep_present;
+                        let ep_lost = st.active && !bt_ep_present;
                         if timed_out || ep_lost {
                             st.active = false;
                             st.last_sent.clear();
@@ -851,7 +857,6 @@ mod bt_battery {
                             st.cached_left = None;
                             st.cached_right = None;
                             st.cached_case = None;
-                            had_bt_endpoint = false;
                             true
                         } else {
                             false
