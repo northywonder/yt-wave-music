@@ -202,6 +202,9 @@ Thank you for your support!
 
 **Designed & Coded by Mert Karasu**
 
-## License
+## License & Legal
 
-This project is licensed under the [MIT License](LICENSE).
+- Open-source core: [MIT License](LICENSE)
+- Legal disclaimer & trademarks: [DISCLAIMER.md](DISCLAIMER.md)
+- YT Wave Pro terms: [TERMS.md](TERMS.md)
+- Privacy policy (KVKK / GDPR): [PRIVACY.md](PRIVACY.md)
