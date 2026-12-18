@@ -2266,7 +2266,7 @@ fn main() -> wry::Result<()> {
 
     let mini_window = WindowBuilder::new()
         .with_title("YT Music Mini")
-        .with_inner_size(LogicalSize::new(340.0, 152.0))
+        .with_inner_size(LogicalSize::new(388.0, 152.0))
         .with_decorations(false)
         .with_resizable(false)
         .with_always_on_top(true)
