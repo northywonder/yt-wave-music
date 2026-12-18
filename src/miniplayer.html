@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="tr" data-accent="wave">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    :root {
+      --glow-a: rgba(255, 85, 0, 0.16);
+      --glow-b: rgba(29, 185, 84, 0.14);
+      --bar-grad: linear-gradient(90deg, #ff5500 0%, #ff7a18 40%, #1db954 100%);
+      --play-bg: #1db954;
+      --play-hover: #1ed760;
+      --play-shadow: rgba(29, 185, 84, 0.42);
+      --knob-shadow: rgba(255, 85, 0, 0.6);
+    }
+    html[data-accent="green"] {
+      --glow-a: rgba(29, 185, 84, 0.2);
+      --glow-b: rgba(30, 215, 96, 0.1);
+      --bar-grad: linear-gradient(90deg, #1db954 0%, #1ed760 100%);
+      --play-bg: #1db954;
+      --play-hover: #1ed760;
+      --play-shadow: rgba(29, 185, 84, 0.45);
+      --knob-shadow: rgba(29, 185, 84, 0.65);
+    }
+    html[data-accent="orange"] {
+      --glow-a: rgba(255, 85, 0, 0.24);
+      --glow-b: rgba(255, 136, 0, 0.12);
+      --bar-grad: linear-gradient(90deg, #ff5500 0%, #ff8800 100%);
+      --play-bg: #ff5500;
+      --play-hover: #ff6e1f;
+      --play-shadow: rgba(255, 85, 0, 0.45);
+      --knob-shadow: rgba(255, 85, 0, 0.7);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #0e0e13;
+      color: #f4f4f6;
+      font-family: "Segoe UI Variable Text", "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+      font-weight: 400;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow: hidden;
+    }
+    .card {
+      width: 100%;
+      height: 100%;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      background: radial-gradient(circle at 0% 0%, var(--glow-a), transparent 55%),
+                  radial-gradient(circle at 100% 100%, var(--glow-b), transparent 55%),
+                  #0f0f15;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .art-wrap {
+      width: 52px;
+      height: 52px;
+      border-radius: 10px;
+      overflow: hidden;
+      flex-shrink: 0;
+      background: #1c1c24;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+      cursor: pointer;
+    }
+    .art-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .meta {
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+    .title {
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      color: #fff;
+      position: relative;
+    }
+    .title-inner {
+      display: inline-block;
+      will-change: transform;
+    }
+    .title.scrolling .title-inner {
+      animation: ytmMarquee var(--marquee-dur, 10s) linear infinite;
+    }
+    .title.scrolling:hover .title-inner {
+      animation-play-state: paused;
+    }
+    @keyframes ytmMarquee {
+      0%, 16% { transform: translateX(0); }
+      84%, 100% { transform: translateX(var(--marquee-dist, 0px)); }
+    }
+    .artist {
+      font-size: 12px;
+      color: #a1a1aa;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .close-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: none;
+      background: rgba(255, 255, 255, 0.06);
+      color: #a1a1aa;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      align-self: flex-start;
+      margin-top: 2px;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .close-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff;
+    }
+    .mini-bat {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      height: 20px;
+      padding: 0 8px;
+      max-width: 100%;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      color: #f4f4f6;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      align-self: flex-start;
+      margin-top: 4px;
+    }
+    .mini-bat.visible {
+      display: inline-flex;
+    }
+    .mini-bat-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #22c55e;
+      flex-shrink: 0;
+    }
+    .mini-bat.low .mini-bat-dot { background: #ff6b6b; }
+    .mini-bat.mid .mini-bat-dot { background: #ffd166; }
+    .mini-bat.high .mini-bat-dot { background: #22c55e; }
+    body.toast-mode .mini-bat {
+      display: none !important;
+    }
+
+    /* Interactive Seek Bar */
+    .seek-area {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .seek-track {
+      position: relative;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+    }
+    .seek-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--bar-grad);
+      pointer-events: none;
+      position: relative;
+    }
+    .seek-fill::after {
+      content: "";
+      position: absolute;
+      right: -5px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 8px var(--knob-shadow);
+      opacity: 0;
+      transition: opacity 0.12s ease;
+    }
+    .seek-track:hover .seek-fill::after {
+      opacity: 1;
+    }
+    .times {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      color: #9a9aa6;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Perfectly Symmetrical Controls */
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+    }
+    .ctrl-btn {
+      border: none;
+      background: transparent;
+      color: #e4e4e7;
+      cursor: pointer;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
+    }
+    .ctrl-btn svg {
+      display: block;
+    }
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.1);
+      color: #fff;
+    }
+    .ctrl-btn.play {
+      width: 40px;
+      height: 40px;
+      background: var(--play-bg);
+      color: #000;
+      box-shadow: 0 4px 14px var(--play-shadow);
+    }
+    .ctrl-btn.play:hover {
+      background: var(--play-hover);
+      transform: scale(1.06);
+    }
+
+    /* Toast Mode: same window size, only large balanced album art + song info */
+    body.toast-mode .seek-area,
+    body.toast-mode .controls,
+    body.toast-mode .close-btn {
+      display: none;
+    }
+    body.toast-mode .card {
+      justify-content: center;
+      padding: 18px 20px;
+    }
+    body.toast-mode .top {
+      gap: 16px;
+    }
+    body.toast-mode .art-wrap {
+      width: 96px;
+      height: 96px;
+      border-radius: 12px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+    }
+    body.toast-mode .title {
+      font-size: 18px;
+      line-height: 1.25;
+    }
+    body.toast-mode .artist {
+      font-size: 13.5px;
+      margin-top: 6px;
+    }
+    body.toast-mode .now-label {
+      display: block;
+    }
+    .now-label {
+      display: none;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.7px;
+      margin-bottom: 5px;
+      background: var(--bar-grad);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <div class="art-wrap" id="open-main" title="Pencereyi aç">
+        <img id="art" src="" alt="" />
+      </div>
+      <div class="meta" id="open-main-meta" title="Pencereyi aç">
+        <div class="now-label">Şimdi Çalıyor</div>
+        <div class="title" id="title"><span class="title-inner" id="title-inner">YT Music</span></div>
+        <div class="artist" id="artist">Şarkı bekleniyor…</div>
+        <div class="mini-bat" id="mini-bat"><span class="mini-bat-dot"></span><span id="mini-bat-pct"></span></div>
+      </div>
+      <button class="close-btn" id="hide-btn" title="Gizle">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <path d="M18 6L6 18M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="seek-area">
+      <div class="seek-track" id="seek-track" title="Konuma atlamak için tıklayın">
+        <div class="seek-fill" id="seek-fill"></div>
+      </div>
+      <div class="times">
+        <span id="cur-time">0:00</span>
+        <span id="dur-time">0:00</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="ctrl-btn" id="prev-btn" title="Önceki">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M6 5h2v14H6V5zm3.5 7l9.5 6V6l-9.5 6z"/>
+        </svg>
+      </button>
+      <button class="ctrl-btn play" id="play-btn" title="Oynat / Duraklat">
+        <svg id="play-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M8 5v14l11-7z"/>
+        </svg>
+        <svg id="pause-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="display:none;">
+          <path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"/>
+        </svg>
+      </button>
+      <button class="ctrl-btn" id="next-btn" title="Sonraki">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M16 5h2v14h-2V5zM5 18l9.5-6L5 6v12z"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    function fmt(sec) {
+      sec = Math.max(0, Math.floor(sec || 0));
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return m + ":" + String(s).padStart(2, "0");
+    }
+
+    function post(obj) {
+      if (window.ipc && window.ipc.postMessage) {
+        window.ipc.postMessage(JSON.stringify(obj));
+      }
+    }
+
+    const I18N = {
+      tr: {
+        nowPlaying: "ŞİMDİ ÇALIYOR",
+        waiting: "Şarkı bekleniyor…",
+        ready: "Hazır",
+        openMain: "Pencereyi aç",
+        hide: "Gizle",
+        prev: "Önceki",
+        playPause: "Oynat / Duraklat",
+        next: "Sonraki",
+        seek: "Konuma atlamak için tıklayın veya sürükleyin",
+      },
+      en: {
+        nowPlaying: "NOW PLAYING",
+        waiting: "Waiting for track…",
+        ready: "Ready",
+        openMain: "Open window",
+        hide: "Hide",
+        prev: "Previous",
+        playPause: "Play / Pause",
+        next: "Next",
+        seek: "Click or drag to seek",
+      },
+    };
+    let currentLang = "tr";
+
+    window.__setMiniLang = function (lang) {
+      currentLang = lang === "en" ? "en" : "tr";
+      document.documentElement.setAttribute("lang", currentLang);
+      const t = I18N[currentLang];
+      const lbl = document.querySelector(".now-label");
+      if (lbl) lbl.textContent = t.nowPlaying;
+      document.getElementById("open-main").title = t.openMain;
+      document.getElementById("open-main-meta").title = t.openMain;
+      document.getElementById("hide-btn").title = t.hide;
+      document.getElementById("prev-btn").title = t.prev;
+      document.getElementById("play-btn").title = t.playPause;
+      document.getElementById("next-btn").title = t.next;
+      document.getElementById("seek-track").title = t.seek;
+      const artistEl = document.getElementById("artist");
+      if (artistEl && (artistEl.textContent === I18N.tr.waiting || artistEl.textContent === I18N.en.waiting || artistEl.textContent === I18N.tr.ready || artistEl.textContent === I18N.en.ready)) {
+        artistEl.textContent = t.ready;
+      }
+    };
+
+    window.__setMiniAccent = function (accent) {
+      document.documentElement.setAttribute("data-accent", accent || "wave");
+    };
+
+    window.__setMiniBattery = function (tooltip, label, pct) {
+      const el = document.getElementById("mini-bat");
+      const txt = document.getElementById("mini-bat-pct");
+      if (!el || !txt) return;
+      const val = Number(pct);
+      if (val < 0 || !Number.isFinite(val)) {
+        el.classList.remove("visible", "low", "mid", "high");
+        return;
+      }
+      el.classList.remove("low", "mid", "high");
+      el.classList.add("visible", val <= 15 ? "low" : val <= 35 ? "mid" : "high");
+      txt.textContent = label || (val + "%");
+      el.title = tooltip || (val + "%");
+    };
+
+    window.__setMiniAmbient = function (rgba) {
+      const card = document.querySelector(".card");
+      if (!card) return;
+      if (rgba) {
+        card.style.background =
+          "radial-gradient(circle at 18% 25%, " + rgba + ", transparent 68%), #0f0f15";
+      } else {
+        card.style.background = "";
+      }
+    };
+
+    window.__setMiniMode = function (mode) {
+      document.body.classList.toggle("toast-mode", mode === "toast");
+      // Re-measure marquee width after mode resize/layout change
+      const titleInner = document.getElementById("title-inner");
+      const cur = titleInner ? titleInner.textContent : "";
+      lastMarqueeTitle = "";
+      if (cur) updateMarquee(cur);
+    };
+
+    let isDragging = false;
+    let lastDuration = 0;
+
+    function renderTimes(cur, dur) {
+      const rem = Math.max(0, dur - cur);
+      document.getElementById("cur-time").textContent = fmt(cur);
+      document.getElementById("dur-time").textContent =
+        dur > 0 ? "-" + fmt(rem) + " / " + fmt(dur) : "0:00";
+    }
+
+    let lastMarqueeTitle = "";
+
+    function updateMarquee(text) {
+      const titleBox = document.getElementById("title");
+      const titleInner = document.getElementById("title-inner");
+      if (text === lastMarqueeTitle) return;
+      lastMarqueeTitle = text;
+      titleInner.textContent = text;
+      titleBox.classList.remove("scrolling");
+      titleInner.style.removeProperty("--marquee-dist");
+      titleInner.style.removeProperty("--marquee-dur");
+      requestAnimationFrame(() => {
+        const overflow = titleInner.scrollWidth - titleBox.clientWidth;
+        if (overflow > 6) {
+          const dist = -(overflow + 12);
+          const dur = Math.max(6, Math.min(20, overflow / 24 + 5));
+          titleInner.style.setProperty("--marquee-dist", dist + "px");
+          titleInner.style.setProperty("--marquee-dur", dur.toFixed(1) + "s");
+          titleBox.classList.add("scrolling");
+        }
+      });
+    }
+
+    window.__updateMini = function (data) {
+      updateMarquee(data.title || "YT Music");
+      document.getElementById("artist").textContent = data.artist || I18N[currentLang].ready;
+      const art = document.getElementById("art");
+      if (data.thumbnail) {
+        art.src = data.thumbnail;
+        art.style.opacity = "1";
+      } else {
+        art.style.opacity = "0";
+      }
+      document.getElementById("play-icon").style.display = data.is_playing ? "none" : "block";
+      document.getElementById("pause-icon").style.display = data.is_playing ? "block" : "none";
+      const dur = data.duration || 0;
+      const cur = data.current_time || 0;
+      lastDuration = dur;
+
+      if (!isDragging) {
+        const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+        document.getElementById("seek-fill").style.width = pct + "%";
+        renderTimes(cur, dur);
+      }
+    };
+
+    document.getElementById("open-main").addEventListener("click", () => post({ type: "mini_cmd", cmd: "show" }));
+    document.getElementById("open-main-meta").addEventListener("click", () => post({ type: "mini_cmd", cmd: "show" }));
+    document.getElementById("hide-btn").addEventListener("click", () => post({ type: "mini_cmd", cmd: "hide" }));
+    document.getElementById("prev-btn").addEventListener("click", () => post({ type: "mini_cmd", cmd: "prev" }));
+    document.getElementById("play-btn").addEventListener("click", () => post({ type: "mini_cmd", cmd: "play" }));
+    document.getElementById("next-btn").addEventListener("click", () => post({ type: "mini_cmd", cmd: "next" }));
+
+    const track = document.getElementById("seek-track");
+    const fill = document.getElementById("seek-fill");
+
+    function ratioFromEvent(e) {
+      const rect = track.getBoundingClientRect();
+      return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    }
+
+    function previewAt(ratio) {
+      fill.style.width = (ratio * 100) + "%";
+      renderTimes(Math.round(lastDuration * ratio), lastDuration);
+    }
+
+    track.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      track.setPointerCapture(e.pointerId);
+      previewAt(ratioFromEvent(e));
+    });
+
+    track.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      previewAt(ratioFromEvent(e));
+    });
+
+    function endDrag(e) {
+      if (!isDragging) return;
+      isDragging = false;
+      const ratio = ratioFromEvent(e);
+      previewAt(ratio);
+      post({ type: "seek", ratio: Number(ratio.toFixed(4)) });
+    }
+
+    track.addEventListener("pointerup", endDrag);
+    track.addEventListener("pointercancel", endDrag);
+  </script>
+</body>
+</html>
