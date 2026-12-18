@@ -63,8 +63,8 @@
 No Rust, no Visual Studio, and no installer needed!
 
 1. Go to the **[Latest Release](https://github.com/northywonder/yt-wave-music/releases/latest)** page.
-2. Download **`ytm-desktop.exe`** (`~800 KB`).
-3. Double-click **`ytm-desktop.exe`** and start listening immediately.
+2. Download **`YT-Wave-Music.exe`** (`~1 MB`).
+3. Double-click **`YT-Wave-Music.exe`** and start listening immediately.
 
 > **Note**: Windows 10/11 already includes WebView2 Runtime out of the box. If Windows SmartScreen displays a warning (because the executable is open-source and unsigned), click **More info → Run anyway**.
 
@@ -134,7 +134,7 @@ Measured live on Windows 11 during active playback (single `~800 KB` executable 
 
 | Component | Working Set (RAM) | Notes |
 | :--- | :--- | :--- |
-| **`ytm-desktop.exe`** (Rust native host) | **~3.8 MB** *(in tray)* / **~69 MB** *(active)* | Single-instance guard, SMTC, System Tray, Taskbar controls & Global Hotkeys |
+| **`YT-Wave-Music.exe`** (Rust native host) | **~3.8 MB** *(in tray)* / **~69 MB** *(active)* | Single-instance guard, SMTC, System Tray, Taskbar controls & Global Hotkeys |
 | **WebView2 Runtime** (Chromium engine) | **~899 MB** *(8 processes, trimmed)* | Renders `music.youtube.com` + Mini-Player (automatically trimmed when minimized to tray) |
 
 ---

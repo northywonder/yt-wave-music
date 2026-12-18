@@ -979,7 +979,7 @@ mod updater {
                 return;
             }
 
-            // Find browser_download_url ending with ytm-desktop.exe
+            // Find browser_download_url ending with YT-Wave-Music.exe (fallback: ytm-desktop.exe)
             let marker = "\"browser_download_url\":\"";
             let mut rest = body.as_ref();
             let mut exe_url: Option<String> = None;
@@ -987,9 +987,12 @@ mod updater {
                 let after = &rest[idx + marker.len()..];
                 if let Some(end) = after.find('"') {
                     let candidate = &after[..end];
-                    if candidate.ends_with("ytm-desktop.exe") {
+                    if candidate.ends_with("YT-Wave-Music.exe") {
                         exe_url = Some(candidate.to_string());
                         break;
+                    }
+                    if candidate.ends_with("ytm-desktop.exe") && exe_url.is_none() {
+                        exe_url = Some(candidate.to_string());
                     }
                     rest = &after[end + 1..];
                 } else {
