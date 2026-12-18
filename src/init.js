@@ -573,6 +573,7 @@
       const proKeyInput = el("input", { class: "ytm-input", placeholder: "YTW-XXXX-XXXX-XXXX" });
       const proActBtn = el("button", { class: "ytm-fr-btn", type: "button", text: "" });
       const proFormRow = el("div", { class: "ytm-pro-row" }, [proKeyInput, proActBtn]);
+      const proBuyBtn = el("button", { class: "ytm-pro-buy-btn", type: "button", text: "" });
       const proMsg = el("div", { class: "ytm-pro-msg", text: "" });
       const proMasked = el("span", { class: "ytm-pro-masked", text: "" });
       const proRmBtn = el("button", { class: "ytm-pro-rm-btn", type: "button", text: "" });
@@ -584,6 +585,7 @@
         ]),
         proDesc,
         proFormRow,
+        proBuyBtn,
         proActiveRow,
         proMsg,
       ]);
@@ -841,6 +843,7 @@
               errMax: "Activation limit reached for this key.",
               errNet: "Connection error. Please try again.",
               ok: "Pro unlocked ✓",
+              buyBtn: "Get Pro License Key (Shopier) ↗",
               buyNote: "One-time license key (optional independent features).",
             }
           : {
@@ -855,6 +858,7 @@
               errMax: "Bu anahtarın cihaz limiti dolmuş.",
               errNet: "Bağlantı hatası. Tekrar deneyin.",
               ok: "Pro aktif edildi ✓",
+              buyBtn: "Pro Lisans Anahtarı Al (Shopier) ↗",
               buyNote: "Tek seferlik lisans anahtarı (bağımsız ek özellikler).",
             };
       }
@@ -909,20 +913,29 @@
         emitProChange();
       };
 
+      function openShopier() {
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify({ type: "open_buy_url" }));
+        }
+      }
+
       function renderProSettingsCard() {
         const pt = proText(loadSettings().lang);
         const active = isProActive();
         proDesc.textContent = pt.desc;
         proActBtn.textContent = pt.activate;
         proRmBtn.textContent = pt.remove;
+        proBuyBtn.textContent = pt.buyBtn;
         proStatusPill.textContent = active ? pt.active : pt.free;
         proStatusPill.classList.toggle("active", active);
         proFormRow.style.display = active ? "none" : "flex";
+        proBuyBtn.style.display = active ? "none" : "inline-flex";
         proActiveRow.style.display = active ? "flex" : "none";
         if (active) proMasked.textContent = maskProKey(getProKey());
       }
       proListeners.push(renderProSettingsCard);
       proActBtn.addEventListener("click", () => activateProKey(proKeyInput.value, proMsg));
+      proBuyBtn.addEventListener("click", openShopier);
       proRmBtn.addEventListener("click", removeProKey);
       renderProSettingsCard();
 
@@ -985,6 +998,7 @@
 
         const frLockInput = el("input", { class: "ytm-input", placeholder: "YTW-XXXX-XXXX-XXXX" });
         const frLockBtn = el("button", { class: "ytm-fr-btn", type: "button", text: "Aktif Et" });
+        const frLockBuyBtn = el("button", { class: "ytm-pro-buy-btn", type: "button", text: "" });
         const frLockDesc = el("div", { class: "ytm-pro-desc", text: "" });
         const frLockMsg = el("div", { class: "ytm-pro-msg", text: "" });
         const frLockCard = el("div", { class: "ytm-pro-card", style: "display:none;" }, [
@@ -996,6 +1010,7 @@
           ]),
           frLockDesc,
           el("div", { class: "ytm-pro-row" }, [frLockInput, frLockBtn]),
+          frLockBuyBtn,
           frLockMsg,
         ]);
         const frNickCard = el("div", { class: "ytm-fr-card" }, [
@@ -1028,6 +1043,7 @@
           const pt = proText(loadSettings().lang);
           frLockDesc.textContent = pt.desc;
           frLockBtn.textContent = pt.activate;
+          frLockBuyBtn.textContent = pt.buyBtn;
           frLockCard.style.display = active ? "none" : "flex";
           frNickCard.style.display = active ? "block" : "none";
           frAddCard.style.display = active ? "block" : "none";
@@ -1036,6 +1052,7 @@
         }
         proListeners.push(renderFriendsProGate);
         frLockBtn.addEventListener("click", () => activateProKey(frLockInput.value, frLockMsg));
+        frLockBuyBtn.addEventListener("click", openShopier);
         renderFriendsProGate();
 
         const sbHeaders = () => ({

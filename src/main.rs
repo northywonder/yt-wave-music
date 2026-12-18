@@ -98,6 +98,7 @@ enum UserEvent {
     RefreshAudioDevices,
     ProActivate(String),
     ProRemove,
+    OpenBuyUrl,
     ProVerified { active: bool, key: String, status: &'static str },
     UiReady,
     DoUpdate,
@@ -232,6 +233,8 @@ fn parse_ipc_message(body: &str) -> Option<UserEvent> {
         Some(UserEvent::ProActivate(key))
     } else if body.contains("\"type\":\"pro_remove\"") {
         Some(UserEvent::ProRemove)
+    } else if body.contains("\"type\":\"open_buy_url\"") {
+        Some(UserEvent::OpenBuyUrl)
     } else if body.contains("\"type\":\"audio_set\"") {
         let id = extract_json_string(body, "id")?;
         Some(UserEvent::SetAudioDevice(id))
@@ -2541,6 +2544,16 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::ProActivate(key)) => {
                 #[cfg(windows)]
                 pro_license::spawn_activate(main_proxy_for_timer.clone(), key);
+            }
+            Event::UserEvent(UserEvent::OpenBuyUrl) => {
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("rundll32.exe")
+                        .args(["url.dll,FileProtocolHandler", "https://www.shopier.com/northwonder/54418032"])
+                        .creation_flags(0x08000000)
+                        .spawn();
+                }
             }
             Event::UserEvent(UserEvent::ProRemove) => {
                 #[cfg(windows)]
