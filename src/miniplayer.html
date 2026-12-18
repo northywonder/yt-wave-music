@@ -312,7 +312,7 @@
       </div>
       <div class="meta" id="open-main-meta" title="Pencereyi aç">
         <div class="now-label">Şimdi Çalıyor</div>
-        <div class="title" id="title"><span class="title-inner" id="title-inner">YT Music</span></div>
+        <div class="title" id="title"><span class="title-inner" id="title-inner">YT Wave Music</span></div>
         <div class="artist" id="artist">Şarkı bekleniyor…</div>
         <div class="mini-bat" id="mini-bat"><span class="mini-bat-dot"></span><span id="mini-bat-pct"></span></div>
       </div>
@@ -487,7 +487,7 @@
     }
 
     window.__updateMini = function (data) {
-      updateMarquee(data.title || "YT Music");
+      updateMarquee(data.title || "YT Wave Music");
       document.getElementById("artist").textContent = data.artist || I18N[currentLang].ready;
       const art = document.getElementById("art");
       if (data.thumbnail) {

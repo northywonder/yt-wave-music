@@ -804,42 +804,24 @@
       const BUILTIN_SB_URL = "https://aasdrawgxgextamfmrka.supabase.co";
       const BUILTIN_SB_KEY = "sb_publishable_VrYpK_og_2THszjvovxGiA_PNvt9h1o";
 
-      // --- YT Wave Pro License Manager (Server-verified via Supabase RPC) ---
-      const PRO_DEV_KEY = "ytm_wave_device_id";
-      const PRO_LIC_KEY = "ytm_wave_pro_key";
-      const PRO_ACT_KEY = "ytm_wave_pro_active";
+      // --- YT Wave Pro License Manager (Authoritative server-verified via Rust host) ---
+      let proActiveMem = false;
+      let proKeyMem = "";
+      let activeProMsgEl = null;
 
-      function getDeviceId() {
-        try {
-          let id = localStorage.getItem(PRO_DEV_KEY);
-          if (!id) {
-            id = "dev-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
-            localStorage.setItem(PRO_DEV_KEY, id);
-          }
-          return id;
-        } catch (_) {
-          return "dev-fallback";
-        }
-      }
       function getProKey() {
-        try { return (localStorage.getItem(PRO_LIC_KEY) || "").trim(); } catch (_) { return ""; }
+        return proKeyMem;
       }
       function isProActive() {
-        try { return localStorage.getItem(PRO_ACT_KEY) === "1" && !!getProKey(); } catch (_) { return false; }
+        return proActiveMem && !!proKeyMem;
       }
       function maskProKey(k) {
         if (!k || k.length < 4) return "YTW-••••-••••-••••";
         return "YTW-••••-••••-" + k.slice(-4);
       }
-      function notifyRustPro() {
-        if (window.ipc && window.ipc.postMessage) {
-          window.ipc.postMessage(JSON.stringify({ type: "pro_state", active: isProActive() }));
-        }
-      }
 
       const proListeners = [];
       function emitProChange() {
-        notifyRustPro();
         for (const fn of proListeners) {
           try { fn(); } catch (_) {}
         }
@@ -877,82 +859,55 @@
             };
       }
 
-      async function activateProKey(rawKey, msgEl) {
-        const s = loadSettings();
-        const pt = proText(s.lang);
+      function activateProKey(rawKey, msgEl) {
+        const pt = proText(loadSettings().lang);
         const key = (rawKey || "").trim().toUpperCase();
+        activeProMsgEl = msgEl || proMsg;
         if (!key) {
-          if (msgEl) { msgEl.className = "ytm-pro-msg err"; msgEl.textContent = pt.errEmpty; }
-          return false;
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg err"; activeProMsgEl.textContent = pt.errEmpty; }
+          return;
         }
-        try {
-          const resp = await fetch(BUILTIN_SB_URL + "/rest/v1/rpc/activate_pro_license", {
-            method: "POST",
-            headers: {
-              apikey: BUILTIN_SB_KEY,
-              Authorization: "Bearer " + BUILTIN_SB_KEY,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ p_key: key, p_device_id: getDeviceId() }),
-          });
-          const data = await resp.json();
-          if (data && data.ok) {
-            localStorage.setItem(PRO_LIC_KEY, key);
-            localStorage.setItem(PRO_ACT_KEY, "1");
-            if (msgEl) { msgEl.className = "ytm-pro-msg ok"; msgEl.textContent = pt.ok; }
-            emitProChange();
-            return true;
-          }
-          const err = data && data.error;
-          if (msgEl) {
-            msgEl.className = "ytm-pro-msg err";
-            msgEl.textContent =
-              err === "revoked" ? pt.errRevoked :
-              err === "max_activations_reached" ? pt.errMax :
-              pt.errNotFound;
-          }
-          return false;
-        } catch (_) {
-          if (msgEl) { msgEl.className = "ytm-pro-msg err"; msgEl.textContent = pt.errNet; }
-          return false;
+        if (activeProMsgEl) {
+          activeProMsgEl.className = "ytm-pro-msg";
+          activeProMsgEl.textContent = loadSettings().lang === "en" ? "Verifying…" : "Doğrulanıyor…";
+        }
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify({ type: "pro_activate", key }));
         }
       }
 
       function removeProKey() {
-        try {
-          localStorage.removeItem(PRO_LIC_KEY);
-          localStorage.removeItem(PRO_ACT_KEY);
-        } catch (_) {}
         proMsg.textContent = "";
-        emitProChange();
-      }
-
-      async function verifyProSilent() {
-        const key = getProKey();
-        if (!key) { notifyRustPro(); return; }
-        try {
-          const resp = await fetch(BUILTIN_SB_URL + "/rest/v1/rpc/verify_pro_license", {
-            method: "POST",
-            headers: {
-              apikey: BUILTIN_SB_KEY,
-              Authorization: "Bearer " + BUILTIN_SB_KEY,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ p_key: key, p_device_id: getDeviceId() }),
-          });
-          const data = await resp.json();
-          if (data && data.ok) {
-            if (data.valid) {
-              localStorage.setItem(PRO_ACT_KEY, "1");
-            } else {
-              localStorage.removeItem(PRO_ACT_KEY);
-            }
-            emitProChange();
-          }
-        } catch (_) {
-          notifyRustPro();
+        proMsg.className = "ytm-pro-msg";
+        const flm = document.querySelector("#ytm-friends-panel .ytm-pro-msg");
+        if (flm) { flm.textContent = ""; flm.className = "ytm-pro-msg"; }
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify({ type: "pro_remove" }));
         }
       }
+
+      window.__ytmProState = (active, key, status) => {
+        proActiveMem = !!active;
+        proKeyMem = active ? (key || "") : "";
+        const pt = proText(loadSettings().lang);
+        if (status === "ok") {
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg ok"; activeProMsgEl.textContent = pt.ok; }
+        } else if (status === "removed") {
+          proMsg.textContent = "";
+          proMsg.className = "ytm-pro-msg";
+        } else if (status === "empty") {
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg err"; activeProMsgEl.textContent = pt.errEmpty; }
+        } else if (status === "revoked") {
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg err"; activeProMsgEl.textContent = pt.errRevoked; }
+        } else if (status === "max_activations_reached") {
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg err"; activeProMsgEl.textContent = pt.errMax; }
+        } else if (status === "not_found") {
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg err"; activeProMsgEl.textContent = pt.errNotFound; }
+        } else if (status === "net_error") {
+          if (activeProMsgEl) { activeProMsgEl.className = "ytm-pro-msg err"; activeProMsgEl.textContent = pt.errNet; }
+        }
+        emitProChange();
+      };
 
       function renderProSettingsCard() {
         const pt = proText(loadSettings().lang);
@@ -970,8 +925,6 @@
       proActBtn.addEventListener("click", () => activateProKey(proKeyInput.value, proMsg));
       proRmBtn.addEventListener("click", removeProKey);
       renderProSettingsCard();
-      notifyRustPro();
-      setTimeout(verifyProSilent, 1500);
 
       // Friends / Live Activity Panel (Pro Feature — Unlocked via License Key)
       if (!document.getElementById("ytm-friends-panel")) {
@@ -1248,8 +1201,9 @@
         }
         window.__ytmPublishPresence = publishMyPresence;
 
-        // Send a lightweight heartbeat every 30s so friends know we're still online
+        // Send a lightweight heartbeat every 30s so friends know we're still online (Pro only)
         setInterval(() => {
+          if (!isProActive()) return;
           publishMyPresence(getMediaState(), true);
         }, 30000);
 

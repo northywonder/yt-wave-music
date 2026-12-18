@@ -155,7 +155,7 @@ cd yt-wave-music
 cargo build --release
 ```
 
-Output binary: `target\release\ytm-desktop.exe`
+Output binary: `target\release\ytm-desktop.exe` *(distributed in releases as **`YT-Wave-Music.exe`**)*
 
 </details>
 

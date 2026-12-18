@@ -96,7 +96,9 @@ enum UserEvent {
     AudioDevices(Vec<(String, String, bool)>),
     SetAudioDevice(String),
     RefreshAudioDevices,
-    ProState(bool),
+    ProActivate(String),
+    ProRemove,
+    ProVerified { active: bool, key: String, status: &'static str },
     UiReady,
     DoUpdate,
     QuitApp,
@@ -225,9 +227,11 @@ fn parse_ipc_message(body: &str) -> Option<UserEvent> {
         Some(UserEvent::RefreshAudioDevices)
     } else if body.contains("\"type\":\"ui_ready\"") {
         Some(UserEvent::UiReady)
-    } else if body.contains("\"type\":\"pro_state\"") {
-        let active = extract_json_bool(body, "active").unwrap_or(false);
-        Some(UserEvent::ProState(active))
+    } else if body.contains("\"type\":\"pro_activate\"") {
+        let key = extract_json_string(body, "key")?;
+        Some(UserEvent::ProActivate(key))
+    } else if body.contains("\"type\":\"pro_remove\"") {
+        Some(UserEvent::ProRemove)
     } else if body.contains("\"type\":\"audio_set\"") {
         let id = extract_json_string(body, "id")?;
         Some(UserEvent::SetAudioDevice(id))
@@ -263,6 +267,170 @@ fn data_dir() -> PathBuf {
 fn build_init_script() -> String {
     let escaped_css = json_escape_str(THEME_CSS);
     INIT_JS_TEMPLATE.replace("__THEME_CSS__", &escaped_css)
+}
+
+#[cfg(windows)]
+mod pro_license {
+    use super::{extract_json_bool, extract_json_string, json_escape_str, UserEvent};
+    use std::os::windows::process::CommandExt;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use tao::event_loop::EventLoopProxy;
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    const SB_URL: &str = "https://aasdrawgxgextamfmrka.supabase.co";
+    const SB_KEY: &str = "sb_publishable_VrYpK_og_2THszjvovxGiA_PNvt9h1o";
+
+    fn license_dir() -> PathBuf {
+        let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = base.join("ytm-desktop");
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    pub fn saved_key() -> Option<String> {
+        let path = license_dir().join("pro.key");
+        let raw = std::fs::read_to_string(path).ok()?;
+        let trimmed = raw.trim().to_uppercase();
+        if trimmed.is_empty() { None } else { Some(trimmed) }
+    }
+
+    pub fn save_key(key: &str) {
+        let path = license_dir().join("pro.key");
+        let _ = std::fs::write(path, key.trim().to_uppercase());
+    }
+
+    pub fn clear_key() {
+        let path = license_dir().join("pro.key");
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn device_id() -> String {
+        let path = license_dir().join("device.id");
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            let t = raw.trim().to_string();
+            if !t.is_empty() {
+                return t;
+            }
+        }
+        let host = std::env::var("COMPUTERNAME").unwrap_or_default();
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        // Simple FNV-1a 64-bit hash to avoid storing raw hostname/username
+        let mut h: u64 = 0xcbf29ce484222325;
+        for b in format!("{}:{}:{}", host, user, nanos).bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        let id = format!("dev-{:016x}", h);
+        let _ = std::fs::write(&path, &id);
+        id
+    }
+
+    fn post_rpc(fn_name: &str, key: &str, dev: &str) -> Option<String> {
+        let url = format!("{}/rest/v1/rpc/{}", SB_URL, fn_name);
+        let payload = format!(
+            "{{\"p_key\":{},\"p_device_id\":{}}}",
+            json_escape_str(key),
+            json_escape_str(dev)
+        );
+        let out = Command::new("curl.exe")
+            .args([
+                "-sS",
+                "--max-time",
+                "8",
+                "-X",
+                "POST",
+                "-H",
+                &format!("apikey: {}", SB_KEY),
+                "-H",
+                &format!("Authorization: Bearer {}", SB_KEY),
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                &payload,
+                &url,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+
+    pub fn spawn_verify_startup(proxy: EventLoopProxy<UserEvent>) {
+        let Some(key) = saved_key() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let dev = device_id();
+            if let Some(body) = post_rpc("verify_pro_license", &key, &dev) {
+                let ok = extract_json_bool(&body, "ok").unwrap_or(false);
+                let valid = extract_json_bool(&body, "valid").unwrap_or(false);
+                if ok && valid {
+                    let _ = proxy.send_event(UserEvent::ProVerified {
+                        active: true,
+                        key,
+                        status: "verified",
+                    });
+                } else if ok {
+                    clear_key();
+                    let _ = proxy.send_event(UserEvent::ProVerified {
+                        active: false,
+                        key: String::new(),
+                        status: "revoked",
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn spawn_activate(proxy: EventLoopProxy<UserEvent>, raw_key: String) {
+        let key = raw_key.trim().to_uppercase();
+        if key.is_empty() {
+            let _ = proxy.send_event(UserEvent::ProVerified {
+                active: false,
+                key: String::new(),
+                status: "empty",
+            });
+            return;
+        }
+        std::thread::spawn(move || {
+            let dev = device_id();
+            let Some(body) = post_rpc("activate_pro_license", &key, &dev) else {
+                let _ = proxy.send_event(UserEvent::ProVerified {
+                    active: false,
+                    key: String::new(),
+                    status: "net_error",
+                });
+                return;
+            };
+            if extract_json_bool(&body, "ok").unwrap_or(false) {
+                save_key(&key);
+                let _ = proxy.send_event(UserEvent::ProVerified {
+                    active: true,
+                    key,
+                    status: "ok",
+                });
+            } else {
+                let status = match extract_json_string(&body, "error").as_deref() {
+                    Some("revoked") => "revoked",
+                    Some("max_activations_reached") => "max_activations_reached",
+                    _ => "not_found",
+                };
+                let _ = proxy.send_event(UserEvent::ProVerified {
+                    active: false,
+                    key: String::new(),
+                    status,
+                });
+            }
+        });
+    }
 }
 
 #[cfg(windows)]
@@ -358,9 +526,8 @@ mod audio_devices {
         }
     }
 
-    pub fn has_bt_output_device(hint: &str) -> bool {
+    pub fn has_bt_output_in_list(devices: &[(String, String, bool)], hint: &str) -> bool {
         let hint_lower = hint.to_lowercase();
-        let devices = list_output_devices();
         for (_, name, _) in devices {
             let n = name.to_lowercase();
             if (!hint_lower.is_empty() && hint_lower != "airpods" && n.contains(&hint_lower))
@@ -417,11 +584,17 @@ mod audio_devices {
         }
     }
 
-    pub fn spawn_audio_device_watcher(proxy: EventLoopProxy<UserEvent>) {
+    pub fn spawn_audio_device_watcher(
+        proxy: EventLoopProxy<UserEvent>,
+        cache: std::sync::Arc<std::sync::Mutex<Vec<(String, String, bool)>>>,
+    ) {
         std::thread::spawn(move || {
             let mut last: Vec<(String, String, bool)> = Vec::new();
             loop {
                 let current = list_output_devices();
+                if let Ok(mut g) = cache.lock() {
+                    *g = current.clone();
+                }
                 if current != last {
                     last = current.clone();
                     if proxy.send_event(UserEvent::AudioDevices(current)).is_err() {
@@ -481,7 +654,11 @@ mod bt_battery {
         }
     }
 
-    pub fn spawn_battery_poll(proxy: EventLoopProxy<UserEvent>) {
+    pub fn spawn_battery_poll(
+        proxy: EventLoopProxy<UserEvent>,
+        pro_flag: Arc<std::sync::atomic::AtomicBool>,
+        audio_cache: Arc<Mutex<Vec<(String, String, bool)>>>,
+    ) {
         let ble_state = Arc::new(Mutex::new(BleState::default()));
         let bt_name = Arc::new(Mutex::new(String::from("AirPods")));
 
@@ -517,6 +694,9 @@ mod bt_battery {
         let ble_state_cb = ble_state.clone();
         let ble_state_wd = ble_state.clone();
         let ble_name = bt_name.clone();
+        let ble_name_wd = bt_name.clone();
+        let audio_cache_wd = audio_cache.clone();
+        let pro_flag_pnp = pro_flag.clone();
         std::thread::spawn(move || {
             let Ok(watcher) = BluetoothLEAdvertisementWatcher::new() else {
                 return;
@@ -650,12 +830,14 @@ mod bt_battery {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                     let now_ms = now_unix_ms();
-                    let dev_hint = ble_state_wd
+                    let dev_hint = ble_name_wd
                         .lock()
-                        .ok()
-                        .and_then(|_| None::<String>)
+                        .map(|g| g.clone())
                         .unwrap_or_default();
-                    let bt_ep_present = super::audio_devices::has_bt_output_device(&dev_hint);
+                    let bt_ep_present = audio_cache_wd
+                        .lock()
+                        .map(|list| super::audio_devices::has_bt_output_in_list(&list, &dev_hint))
+                        .unwrap_or(false);
                     if bt_ep_present {
                         had_bt_endpoint = true;
                     }
@@ -704,6 +886,17 @@ if ($found) { Write-Output $found }
 "#;
             let mut last_pnp_active = false;
             loop {
+                // Skip PowerShell PnP polling entirely while Free (saves CPU/battery)
+                if !pro_flag_pnp.load(std::sync::atomic::Ordering::Relaxed) {
+                    if last_pnp_active {
+                        last_pnp_active = false;
+                        if proxy.send_event(UserEvent::BatteryUpdate(None)).is_err() {
+                            break;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    continue;
+                }
                 let output = Command::new("powershell.exe")
                     .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script])
                     .creation_flags(CREATE_NO_WINDOW)
@@ -931,7 +1124,7 @@ mod updater {
                     "-m",
                     "10",
                     "-H",
-                    "User-Agent: ytm-desktop-updater",
+                    "User-Agent: YT-Wave-Music-Updater",
                     "-H",
                     "Accept: application/vnd.github+json",
                     GITHUB_API_LATEST,
@@ -1016,7 +1209,7 @@ mod updater {
         let Ok(current_exe) = std::env::current_exe() else {
             return false;
         };
-        let temp_exe = std::env::temp_dir().join("ytm-desktop-update.exe");
+        let temp_exe = std::env::temp_dir().join("YT-Wave-Music-update.exe");
         let _ = std::fs::remove_file(&temp_exe);
 
         let dl = Command::new("curl.exe")
@@ -1286,17 +1479,36 @@ mod win_integration {
         }
         #[link(name = "user32")]
         extern "system" {
-            fn FindWindowW(lp_class_name: *const u16, lp_window_name: *const u16) -> isize;
+            fn EnumWindows(
+                lp_enum_func: extern "system" fn(isize, isize) -> i32,
+                l_param: isize,
+            ) -> i32;
+            fn GetWindowTextW(h_wnd: isize, lp_string: *mut u16, n_max_count: i32) -> i32;
+        }
+        extern "system" fn enum_find_yt_wave(hwnd: isize, lparam: isize) -> i32 {
+            let mut buf = [0u16; 256];
+            let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), 256) };
+            if len > 0 {
+                let title = String::from_utf16_lossy(&buf[..len as usize]);
+                if title.contains("YT Wave Music") {
+                    unsafe {
+                        let out = lparam as *mut isize;
+                        *out = hwnd;
+                    }
+                    return 0; // stop
+                }
+            }
+            1
         }
         const ERROR_ALREADY_EXISTS: u32 = 183;
         unsafe {
             let name: Vec<u16> = "Local\\YTMusicWaveSingleInstance\0".encode_utf16().collect();
             let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
             if handle != 0 && GetLastError() == ERROR_ALREADY_EXISTS {
-                let title: Vec<u16> = "YT Wave Music\0".encode_utf16().collect();
-                let existing = FindWindowW(std::ptr::null(), title.as_ptr());
-                if existing != 0 {
-                    let hwnd = HWND(existing as _);
+                let mut found: isize = 0;
+                EnumWindows(enum_find_yt_wave, &mut found as *mut isize as isize);
+                if found != 0 {
+                    let hwnd = HWND(found as _);
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                     let _ = SetForegroundWindow(hwnd);
                 }
@@ -2095,15 +2307,26 @@ fn main() -> wry::Result<()> {
     let mut last_battery_info: Option<(String, String, i32)> = None;
     let mut last_audio_devices: Vec<(String, String, bool)> = Vec::new();
     let mut pro_active = false;
+    let mut pro_key_cached = String::new();
+    let pro_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let audio_cache: std::sync::Arc<std::sync::Mutex<Vec<(String, String, bool)>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
     #[cfg(windows)]
     updater::spawn_update_check(main_proxy_for_timer.clone(), false);
 
     #[cfg(windows)]
-    bt_battery::spawn_battery_poll(main_proxy_for_timer.clone());
+    audio_devices::spawn_audio_device_watcher(main_proxy_for_timer.clone(), audio_cache.clone());
 
     #[cfg(windows)]
-    audio_devices::spawn_audio_device_watcher(main_proxy_for_timer.clone());
+    bt_battery::spawn_battery_poll(
+        main_proxy_for_timer.clone(),
+        pro_flag.clone(),
+        audio_cache.clone(),
+    );
+
+    #[cfg(windows)]
+    pro_license::spawn_verify_startup(main_proxy_for_timer.clone());
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -2304,9 +2527,35 @@ fn main() -> wry::Result<()> {
                         let _ = main_proxy_for_timer.send_event(UserEvent::BatteryUpdate(Some(info)));
                     }
                 }
+                let _ = webview.evaluate_script(&format!(
+                    "window.__ytmProState && window.__ytmProState({}, {}, 'sync');",
+                    if pro_active { "true" } else { "false" },
+                    json_escape_str(&pro_key_cached)
+                ));
             }
-            Event::UserEvent(UserEvent::ProState(active)) => {
+            Event::UserEvent(UserEvent::ProActivate(key)) => {
+                #[cfg(windows)]
+                pro_license::spawn_activate(main_proxy_for_timer.clone(), key);
+            }
+            Event::UserEvent(UserEvent::ProRemove) => {
+                #[cfg(windows)]
+                pro_license::clear_key();
+                pro_active = false;
+                pro_key_cached.clear();
+                pro_flag.store(false, std::sync::atomic::Ordering::Relaxed);
+                #[cfg(windows)]
+                win_int.update_battery_tooltip(None);
+                let _ = webview.evaluate_script(
+                    "window.__ytmSetBattery && window.__ytmSetBattery('', '', -1); window.__ytmHideUpdateBadge && window.__ytmHideUpdateBadge(); window.__ytmProState && window.__ytmProState(false, '', 'removed');",
+                );
+                let _ = mini_webview.evaluate_script(
+                    "window.__setMiniBattery && window.__setMiniBattery('', '', -1);",
+                );
+            }
+            Event::UserEvent(UserEvent::ProVerified { active, key, status }) => {
                 pro_active = active;
+                pro_key_cached = if active { key } else { String::new() };
+                pro_flag.store(active, std::sync::atomic::Ordering::Relaxed);
                 if pro_active {
                     if let Some(info) = last_battery_info.clone() {
                         let _ = main_proxy_for_timer.send_event(UserEvent::BatteryUpdate(Some(info)));
@@ -2327,6 +2576,12 @@ fn main() -> wry::Result<()> {
                         "window.__setMiniBattery && window.__setMiniBattery('', '', -1);",
                     );
                 }
+                let _ = webview.evaluate_script(&format!(
+                    "window.__ytmProState && window.__ytmProState({}, {}, {});",
+                    if pro_active { "true" } else { "false" },
+                    json_escape_str(&pro_key_cached),
+                    json_escape_str(status)
+                ));
             }
             Event::UserEvent(UserEvent::RefreshAudioDevices) => {
                 #[cfg(windows)]
