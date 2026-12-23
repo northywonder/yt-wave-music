@@ -8,6 +8,8 @@ use tao::{
     platform::windows::WindowBuilderExtWindows,
     window::{Icon, Theme, WindowBuilder},
 };
+#[cfg(windows)]
+use wry::{MemoryUsageLevel, WebViewExtWindows};
 use wry::{WebContext, WebViewBuilder};
 
 const THEME_CSS: &str = include_str!("theme.css");
@@ -895,7 +897,7 @@ if ($found) { Write-Output $found }
 "#;
             let mut last_pnp_active = false;
             loop {
-                // Skip PowerShell PnP polling entirely while Free (saves CPU/battery)
+                // Skip PowerShell PnP polling entirely while Free OR while active BLE battery is streaming
                 if !pro_flag_pnp.load(std::sync::atomic::Ordering::Relaxed) {
                     if last_pnp_active {
                         last_pnp_active = false;
@@ -904,6 +906,10 @@ if ($found) { Write-Output $found }
                         }
                     }
                     std::thread::sleep(std::time::Duration::from_secs(5));
+                    continue;
+                }
+                if ble_state.lock().map(|s| s.active).unwrap_or(false) {
+                    std::thread::sleep(std::time::Duration::from_secs(15));
                     continue;
                 }
                 let output = Command::new("powershell.exe")
@@ -945,7 +951,7 @@ if ($found) { Write-Output $found }
                         break;
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_secs(10));
+                std::thread::sleep(std::time::Duration::from_secs(45));
             }
         });
     }
@@ -2408,6 +2414,7 @@ fn main() -> wry::Result<()> {
     let mut last_battery_info: Option<(String, String, i32)> = None;
     let mut last_audio_devices: Vec<(String, String, bool)> = Vec::new();
     let mut pro_active = false;
+    let mut was_hidden = false;
     let mut pro_key_cached = String::new();
     let pro_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let audio_cache: std::sync::Arc<std::sync::Mutex<Vec<(String, String, bool)>>> =
@@ -2859,6 +2866,21 @@ fn main() -> wry::Result<()> {
                     win_int.cleanup();
                 }
                 *control_flow = ControlFlow::Exit;
+            }
+            Event::MainEventsCleared => {
+                #[cfg(windows)]
+                {
+                    let hidden = !window.is_visible() || window.is_minimized();
+                    if hidden != was_hidden {
+                        was_hidden = hidden;
+                        let _ = webview.set_visible(!hidden);
+                        let _ = webview.set_memory_usage_level(if hidden {
+                            MemoryUsageLevel::Low
+                        } else {
+                            MemoryUsageLevel::Normal
+                        });
+                    }
+                }
             }
             _ => {}
         }
