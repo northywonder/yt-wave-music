@@ -703,6 +703,7 @@ mod bt_battery {
         let ble_name_wd = bt_name.clone();
         let audio_cache_cb = audio_cache.clone();
         let audio_cache_wd = audio_cache.clone();
+        let audio_cache_pnp = audio_cache.clone();
         let pro_flag_pnp = pro_flag.clone();
         std::thread::spawn(move || {
             let Ok(watcher) = BluetoothLEAdvertisementWatcher::new() else {
@@ -951,7 +952,13 @@ if ($found) { Write-Output $found }
                         break;
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_secs(45));
+                let snapshot = audio_cache_pnp.lock().map(|l| l.clone()).unwrap_or_default();
+                for _ in 0..45 {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if audio_cache_pnp.lock().map(|l| *l != snapshot).unwrap_or(false) {
+                        break;
+                    }
+                }
             }
         });
     }
@@ -2415,6 +2422,7 @@ fn main() -> wry::Result<()> {
     let mut last_audio_devices: Vec<(String, String, bool)> = Vec::new();
     let mut pro_active = false;
     let mut was_hidden = false;
+    let mut was_mini_hidden = false;
     let mut pro_key_cached = String::new();
     let pro_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let audio_cache: std::sync::Arc<std::sync::Mutex<Vec<(String, String, bool)>>> =
@@ -2879,6 +2887,11 @@ fn main() -> wry::Result<()> {
                         } else {
                             MemoryUsageLevel::Normal
                         });
+                    }
+                    let mini_hidden = !mini_window.is_visible();
+                    if mini_hidden != was_mini_hidden {
+                        was_mini_hidden = mini_hidden;
+                        let _ = mini_webview.set_visible(!mini_hidden);
                     }
                 }
             }

@@ -407,7 +407,7 @@
       const compObj = makeToggleRow("ytm-opt-comp", t0.compressor, t0.compressorSub);
       const discordObj = makeToggleRow("ytm-opt-discord", t0.discordRpc, t0.discordRpcSub);
 
-      const verLabel = el("span", { text: "YT Wave Music v1.1.0" });
+      const verLabel = el("span", { text: "YT Wave Music v1.2.0" });
       const checkUpdBtn = el("button", { class: "ytm-check-upd-btn", text: t0.checkUpd });
       checkUpdBtn.addEventListener("click", () => {
         const t = getT(loadSettings().lang);
@@ -1173,18 +1173,19 @@
                 ]);
                 acceptBtn.addEventListener("click", async (e) => {
                   e.stopPropagation();
-                  await fetch(`${BUILTIN_SB_URL}/rest/v1/friendships?id=eq.${r.id}`, {
-                    method: "PATCH",
+                  await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/respond_friend_request`, {
+                    method: "POST",
                     headers: sbHeaders(),
-                    body: JSON.stringify({ status: "accepted" }),
+                    body: JSON.stringify({ p_nick: s.friend_nick, p_secret: s.device_secret || "", p_id: r.id, p_accept: true }),
                   });
                   refreshFriends();
                 });
                 declineBtn.addEventListener("click", async (e) => {
                   e.stopPropagation();
-                  await fetch(`${BUILTIN_SB_URL}/rest/v1/friendships?id=eq.${r.id}`, {
-                    method: "DELETE",
+                  await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/respond_friend_request`, {
+                    method: "POST",
                     headers: sbHeaders(),
+                    body: JSON.stringify({ p_nick: s.friend_nick, p_secret: s.device_secret || "", p_id: r.id, p_accept: false }),
                   });
                   refreshFriends();
                 });
@@ -1200,9 +1201,10 @@
                 ]);
                 cancelBtn.addEventListener("click", async (e) => {
                   e.stopPropagation();
-                  await fetch(`${BUILTIN_SB_URL}/rest/v1/friendships?id=eq.${r.id}`, {
-                    method: "DELETE",
+                  await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/delete_friendship`, {
+                    method: "POST",
                     headers: sbHeaders(),
+                    body: JSON.stringify({ p_nick: s.friend_nick, p_secret: s.device_secret || "", p_id: r.id }),
                   });
                   refreshFriends();
                 });
@@ -1321,25 +1323,24 @@
           if (!force && now - lastPresenceSend < 2000) return;
           lastPresenceSend = now;
           try {
-            await fetch(
-              `${BUILTIN_SB_URL}/rest/v1/profiles?nick=eq.${encodeURIComponent(s.friend_nick)}&device_secret=eq.${encodeURIComponent(s.device_secret)}`,
-              {
-                method: "PATCH",
-                headers: sbHeaders(),
-                keepalive: true,
-                body: JSON.stringify({
-                  current_title: s.share_activity ? state.title : "",
-                  current_artist: s.share_activity ? state.artist : "",
-                  current_art: s.share_activity ? state.thumbnail : "",
-                  video_id: s.share_activity ? (state.videoId || "") : "",
-                  position_sec: s.share_activity ? Math.max(0, Math.floor(state.currentTime || 0)) : 0,
-                  duration_sec: s.share_activity ? Math.max(0, Math.floor(state.duration || 0)) : 0,
-                  is_playing: s.share_activity ? state.isPlaying : false,
-                  share_activity: Boolean(s.share_activity),
-                  updated_at: new Date().toISOString(),
-                }),
-              }
-            );
+            await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/update_presence`, {
+              method: "POST",
+              headers: sbHeaders(),
+              keepalive: true,
+              body: JSON.stringify({
+                p_nick: s.friend_nick,
+                p_secret: s.device_secret,
+                p_title: s.share_activity ? state.title : "",
+                p_artist: s.share_activity ? state.artist : "",
+                p_art: s.share_activity ? state.thumbnail : "",
+                p_video_id: s.share_activity ? (state.videoId || "") : "",
+                p_pos: s.share_activity ? Math.max(0, Math.floor(state.currentTime || 0)) : 0,
+                p_dur: s.share_activity ? Math.max(0, Math.floor(state.duration || 0)) : 0,
+                p_playing: s.share_activity ? state.isPlaying : false,
+                p_share: Boolean(s.share_activity),
+                p_offline: false,
+              }),
+            });
           } catch (_) {}
         }
         window.__ytmPublishPresence = publishMyPresence;
@@ -1414,18 +1415,16 @@
           const s = loadSettings();
           if (!s.friend_nick || !s.device_secret) return;
           try {
-            fetch(
-              `${BUILTIN_SB_URL}/rest/v1/profiles?nick=eq.${encodeURIComponent(s.friend_nick)}&device_secret=eq.${encodeURIComponent(s.device_secret)}`,
-              {
-                method: "PATCH",
-                headers: sbHeaders(),
-                keepalive: true,
-                body: JSON.stringify({
-                  is_playing: false,
-                  updated_at: "1970-01-01T00:00:00Z",
-                }),
-              }
-            );
+            fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/update_presence`, {
+              method: "POST",
+              headers: sbHeaders(),
+              keepalive: true,
+              body: JSON.stringify({
+                p_nick: s.friend_nick,
+                p_secret: s.device_secret,
+                p_offline: true,
+              }),
+            });
           } catch (_) {}
         };
         window.addEventListener("beforeunload", () => window.__ytmMarkOffline());
@@ -1435,13 +1434,18 @@
           if (cur.friend_nick) { renderNickLock(cur.friend_nick); return; }
           const clean = nickInput.value.trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
           if (clean.length < 3) { statusEl.textContent = "Min 3 chars (a-z, 0-9, _)"; return; }
-          if (!cur.device_secret) cur.device_secret = Math.random().toString(36).slice(2) + Date.now().toString(36);
-          const res = await fetch(`${BUILTIN_SB_URL}/rest/v1/profiles`, {
+          if (!cur.device_secret) {
+            cur.device_secret = (typeof crypto !== "undefined" && crypto.randomUUID)
+              ? crypto.randomUUID()
+              : (Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + Math.random().toString(36).slice(2));
+          }
+          const res = await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/create_profile`, {
             method: "POST",
-            headers: { ...sbHeaders(), Prefer: "return=representation" },
-            body: JSON.stringify({ nick: clean, device_secret: cur.device_secret, share_activity: Boolean(cur.share_activity) }),
+            headers: sbHeaders(),
+            body: JSON.stringify({ p_nick: clean, p_secret: cur.device_secret, p_share: Boolean(cur.share_activity) }),
           });
-          if (!res.ok) {
+          const data = res.ok ? await res.json().catch(() => null) : null;
+          if (!data || !data.ok) {
             statusEl.textContent = "@" + clean + " (taken / error)";
             return;
           }
@@ -1457,12 +1461,13 @@
           const cur = loadSettings();
           const target = addInput.value.trim().toLowerCase().replace(/^@/, "");
           if (!target || !cur.friend_nick) return;
-          const res = await fetch(`${BUILTIN_SB_URL}/rest/v1/friendships`, {
+          const res = await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/send_friend_request`, {
             method: "POST",
             headers: sbHeaders(),
-            body: JSON.stringify({ requester_nick: cur.friend_nick, addressee_nick: target, status: "pending" }),
+            body: JSON.stringify({ p_nick: cur.friend_nick, p_secret: cur.device_secret || "", p_target: target }),
           });
-          if (!res.ok) {
+          const data = res.ok ? await res.json().catch(() => null) : null;
+          if (!data || !data.ok) {
             statusEl.textContent = "@" + target + " (not found / already added)";
             return;
           }
@@ -1930,7 +1935,12 @@
         if (window.ipc && window.ipc.postMessage) {
           window.ipc.postMessage(payload);
         }
-        if (window.__ytmPublishPresence) window.__ytmPublishPresence(state);
+        // Only write to Supabase on track change or play/pause change (cuts ~1800 req/hr -> ~120 req/hr)
+        const presenceSig = `${state.videoId || ""}|${state.title}|${state.artist}|${state.isPlaying ? 1 : 0}`;
+        if (presenceSig !== window.__ytmLastPresenceSig) {
+          window.__ytmLastPresenceSig = presenceSig;
+          if (window.__ytmPublishPresence) window.__ytmPublishPresence(state);
+        }
       }
     } catch (_) {}
   }
@@ -1980,8 +1990,12 @@
     const v = document.querySelector("video");
     if (v && v !== attachedVideo) {
       attachedVideo = v;
-      ["play", "pause", "loadedmetadata", "ended", "seeked"].forEach((ev) => {
+      ["play", "pause", "loadedmetadata", "ended"].forEach((ev) => {
         v.addEventListener(ev, syncState);
+      });
+      v.addEventListener("seeked", () => {
+        syncState();
+        if (window.__ytmPublishPresence) window.__ytmPublishPresence(getMediaState(), true);
       });
     }
   }
