@@ -1316,11 +1316,17 @@
         }
 
         let lastPresenceSend = 0;
+        let presenceTimer = null;
         async function publishMyPresence(state, force) {
           const s = loadSettings();
           if (!s.friend_nick || !s.device_secret) return;
           const now = Date.now();
-          if (!force && now - lastPresenceSend < 2000) return;
+          clearTimeout(presenceTimer);
+          const wait = 2000 - (now - lastPresenceSend);
+          if (!force && wait > 0) {
+            presenceTimer = setTimeout(() => publishMyPresence(getMediaState(), true), wait);
+            return;
+          }
           lastPresenceSend = now;
           try {
             await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/update_presence`, {
