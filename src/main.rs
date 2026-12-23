@@ -100,6 +100,7 @@ enum UserEvent {
     ProRemove,
     OpenBuyUrl,
     ProVerified { active: bool, key: String, status: &'static str },
+    TrimTray,
     UiReady,
     DoUpdate,
     QuitApp,
@@ -1527,17 +1528,93 @@ mod win_integration {
     }
 
     pub fn trim_working_set() {
+        #[repr(C)]
+        struct ProcessEntry32W {
+            dw_size: u32,
+            cnt_usage: u32,
+            th32_process_id: u32,
+            th32_default_heap_id: usize,
+            th32_module_id: u32,
+            cnt_threads: u32,
+            th32_parent_process_id: u32,
+            pc_pri_class_base: i32,
+            dw_flags: u32,
+            sz_exe_file: [u16; 260],
+        }
         #[link(name = "kernel32")]
         extern "system" {
             fn GetCurrentProcess() -> isize;
+            fn GetCurrentProcessId() -> u32;
+            fn OpenProcess(dw_desired_access: u32, b_inherit_handle: i32, dw_process_id: u32) -> isize;
+            fn CloseHandle(h_object: isize) -> i32;
+            fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> isize;
+            fn Process32FirstW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
+            fn Process32NextW(h_snapshot: isize, lppe: *mut ProcessEntry32W) -> i32;
             fn SetProcessWorkingSetSize(
                 h_process: isize,
                 dw_minimum_working_set_size: usize,
                 dw_maximum_working_set_size: usize,
             ) -> i32;
         }
+        const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+        const PROCESS_SET_QUOTA: u32 = 0x0100;
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
         unsafe {
             let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+
+            // Also trim child WebView2 (msedgewebview2.exe) processes belonging to this app
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == -1 || snap == 0 {
+                return;
+            }
+            let my_pid = GetCurrentProcessId();
+            let mut entries: Vec<(u32, u32)> = Vec::new();
+            let mut pe = ProcessEntry32W {
+                dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
+                cnt_usage: 0,
+                th32_process_id: 0,
+                th32_default_heap_id: 0,
+                th32_module_id: 0,
+                cnt_threads: 0,
+                th32_parent_process_id: 0,
+                pc_pri_class_base: 0,
+                dw_flags: 0,
+                sz_exe_file: [0u16; 260],
+            };
+            if Process32FirstW(snap, &mut pe) != 0 {
+                loop {
+                    entries.push((pe.th32_process_id, pe.th32_parent_process_id));
+                    if Process32NextW(snap, &mut pe) == 0 {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+
+            let mut target_pids = std::collections::HashSet::new();
+            target_pids.insert(my_pid);
+            // Collect direct children and grandchildren (browser -> renderer/gpu/utility)
+            for _ in 0..3 {
+                let mut added = false;
+                for &(pid, ppid) in &entries {
+                    if target_pids.contains(&ppid) && target_pids.insert(pid) {
+                        added = true;
+                    }
+                }
+                if !added {
+                    break;
+                }
+            }
+            for pid in target_pids {
+                if pid == my_pid {
+                    continue;
+                }
+                let h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if h != 0 {
+                    let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
+                    let _ = CloseHandle(h);
+                }
+            }
         }
     }
 
@@ -2234,7 +2311,23 @@ fn main() -> wry::Result<()> {
         }
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-features=HardwareMediaKeyHandling --disable-extensions --disable-background-networking --renderer-process-limit=2",
+            concat!(
+                "--disable-features=HardwareMediaKeyHandling,MediaRouter,Translate,OptimizationHints,AutofillServerCommunication ",
+                "--disable-extensions ",
+                "--disable-background-networking ",
+                "--disable-component-update ",
+                "--disable-default-apps ",
+                "--disable-sync ",
+                "--disable-translate ",
+                "--disable-breakpad ",
+                "--no-default-browser-check ",
+                "--disable-gpu ",
+                "--disable-software-rasterizer ",
+                "--enable-low-end-device-mode ",
+                "--disk-cache-size=33554432 ",
+                "--js-flags=--max-old-space-size=160 ",
+                "--renderer-process-limit=1"
+            ),
         );
         win_integration::set_app_user_model_id();
     }
@@ -2335,6 +2428,17 @@ fn main() -> wry::Result<()> {
 
     #[cfg(windows)]
     pro_license::spawn_verify_startup(main_proxy_for_timer.clone());
+
+    #[cfg(windows)]
+    {
+        let trim_proxy = main_proxy_for_timer.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            if trim_proxy.send_event(UserEvent::TrimTray).is_err() {
+                break;
+            }
+        });
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -2614,6 +2718,12 @@ fn main() -> wry::Result<()> {
                     let _ = audio_devices::set_default_device(&id);
                     let devices = audio_devices::list_output_devices();
                     let _ = main_proxy_for_timer.send_event(UserEvent::AudioDevices(devices));
+                }
+            }
+            Event::UserEvent(UserEvent::TrimTray) => {
+                #[cfg(windows)]
+                if !window.is_visible() && !mini_visible {
+                    win_integration::trim_working_set();
                 }
             }
             Event::UserEvent(UserEvent::DoUpdate) => {

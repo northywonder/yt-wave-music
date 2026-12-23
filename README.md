@@ -130,12 +130,12 @@ No Rust, no Visual Studio, and no installer needed!
 
 ## Performance & RAM Usage
 
-Measured live on Windows 11 during active playback (single `~800 KB` executable on disk):
+Measured live on Windows 11 during playback (single `~1.1 MB` executable on disk):
 
-| Component | Working Set (RAM) | Notes |
-| :--- | :--- | :--- |
-| **`YT-Wave-Music.exe`** (Rust native host) | **~3.8 MB** *(in tray)* / **~69 MB** *(active)* | Single-instance guard, SMTC, System Tray, Taskbar controls & Global Hotkeys |
-| **WebView2 Runtime** (Chromium engine) | **~899 MB** *(8 processes, trimmed)* | Renders `music.youtube.com` + Mini-Player (automatically trimmed when minimized to tray) |
+| Component | Working Set (RAM) | Private RAM | Notes |
+| :--- | :--- | :--- | :--- |
+| **`YT-Wave-Music.exe`** (Rust native host) | **~3.7 MB** *(in tray)* / **~71.6 MB** *(active)* | **~8 MB** | Single-instance guard, SMTC, System Tray, Taskbar controls, Audio Switcher & Global Hotkeys |
+| **WebView2 Runtime** (Chromium engine) | **~73.9 MB** *(trimmed in tray)* | **~332 MB** | `--disable-gpu`, `--enable-low-end-device-mode`, V8 `160 MB` cap, 30s automatic child-process tray trim |
 
 ---
 
