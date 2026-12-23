@@ -130,12 +130,16 @@ No Rust, no Visual Studio, and no installer needed!
 
 ## Performance & RAM Usage
 
-Measured live on Windows 11 during playback (single `~1.1 MB` executable on disk):
+Measured live on Windows 11 during playback (`~1.1 MB` single `.exe` on disk). Working Set reflects OS-paged memory (including after trim), while **Private Bytes** reflects real committed RAM used by WebView2:
 
-| Component | Working Set (RAM) | Private RAM | Notes |
-| :--- | :--- | :--- | :--- |
-| **`YT-Wave-Music.exe`** (Rust native host) | **~3.7 MB** *(in tray)* / **~71.6 MB** *(active)* | **~8 MB** | Single-instance guard, SMTC, System Tray, Taskbar controls, Audio Switcher & Global Hotkeys |
-| **WebView2 Runtime** (Chromium engine) | **~73.9 MB** *(trimmed in tray)* | **~332 MB** | `--disable-gpu`, `--enable-low-end-device-mode`, V8 `160 MB` cap, 30s automatic child-process tray trim |
+| Metric | Before Optimization (Baseline) | After Optimization (`v1.3.0`) | Notes |
+| :--- | :---: | :---: | :--- |
+| **Rust host (`YT-Wave-Music.exe`)** | `71.7 MB` WS / `8.1 MB` Private | **`3.7 MB` WS** *(tray)* / **`7.6–8.2 MB` Private** | Single-instance guard, SMTC, Tray, Taskbar, Audio Switcher & Hotkeys |
+| **WebView2 `gpu-process` (Private)** | `578.8 MB` | **`23.2 MB`** | `--disable-gpu --disable-software-rasterizer` |
+| **WebView2 total (8 processes, Private)** | `936.2 MB` | **`~326–349 MB`** | `--enable-low-end-device-mode`, V8 `160 MB` cap, `wry::MemoryUsageLevel::Low` on hide |
+| **WebView2 total (Working Set, trimmed)** | `1206.8 MB` | **`~73.9 MB`** *(tray trim)* / **`~710–730 MB`** *(active)* | OS Working Set drops on tray trim; pages may fault back in during active playback |
+
+> **Conditions**: Windows 11, active YouTube Music playback (`~10–15s` post-launch measurement). `MemoryUsageLevel::Low` and `set_visible(false)` activate automatically when minimized or hidden to tray.
 
 ---
 

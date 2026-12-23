@@ -287,6 +287,15 @@ mod pro_license {
     const SB_URL: &str = "https://aasdrawgxgextamfmrka.supabase.co";
     const SB_KEY: &str = "sb_publishable_VrYpK_og_2THszjvovxGiA_PNvt9h1o";
 
+    const OFFLINE_GRACE_SECS: u64 = 7 * 24 * 60 * 60; // 7 days
+
+    fn now_secs() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
     fn license_dir() -> PathBuf {
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
         let dir = base.join("ytm-desktop");
@@ -301,14 +310,29 @@ mod pro_license {
         if trimmed.is_empty() { None } else { Some(trimmed) }
     }
 
+    fn saved_verified_at() -> u64 {
+        let path = license_dir().join("pro.ts");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+
+    fn within_grace_period() -> bool {
+        let ts = saved_verified_at();
+        ts > 0 && now_secs().saturating_sub(ts) <= OFFLINE_GRACE_SECS
+    }
+
     pub fn save_key(key: &str) {
-        let path = license_dir().join("pro.key");
-        let _ = std::fs::write(path, key.trim().to_uppercase());
+        let dir = license_dir();
+        let _ = std::fs::write(dir.join("pro.key"), key.trim().to_uppercase());
+        let _ = std::fs::write(dir.join("pro.ts"), now_secs().to_string());
     }
 
     pub fn clear_key() {
-        let path = license_dir().join("pro.key");
-        let _ = std::fs::remove_file(path);
+        let dir = license_dir();
+        let _ = std::fs::remove_file(dir.join("pro.key"));
+        let _ = std::fs::remove_file(dir.join("pro.ts"));
     }
 
     fn device_id() -> String {
@@ -373,12 +397,21 @@ mod pro_license {
         let Some(key) = saved_key() else {
             return;
         };
+        // Keep paying Pro users unlocked during temporary offline / Supabase outages (up to 7 days)
+        if within_grace_period() {
+            let _ = proxy.send_event(UserEvent::ProVerified {
+                active: true,
+                key: key.clone(),
+                status: "verified",
+            });
+        }
         std::thread::spawn(move || {
             let dev = device_id();
             if let Some(body) = post_rpc("verify_pro_license", &key, &dev) {
                 let ok = extract_json_bool(&body, "ok").unwrap_or(false);
                 let valid = extract_json_bool(&body, "valid").unwrap_or(false);
                 if ok && valid {
+                    save_key(&key);
                     let _ = proxy.send_event(UserEvent::ProVerified {
                         active: true,
                         key,
