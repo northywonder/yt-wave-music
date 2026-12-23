@@ -90,7 +90,7 @@ enum UserEvent {
     OpenSettings,
     HideToTray,
     ReRegisterShell,
-    UpdateAvailable { version: String, url: String },
+    UpdateAvailable { version: String, url: String, sha256: String },
     CheckUpdateNow,
     UpdateCheckResult { status: &'static str, version: String },
     AmbientColor(String),
@@ -1195,19 +1195,36 @@ mod updater {
             }
 
             // Find browser_download_url ending with YT-Wave-Music.exe (fallback: ytm-desktop.exe)
+            // and extract GitHub's automatic SHA-256 digest if present
             let marker = "\"browser_download_url\":\"";
             let mut rest = body.as_ref();
             let mut exe_url: Option<String> = None;
+            let mut exe_sha256: String = String::new();
             while let Some(idx) = rest.find(marker) {
+                let before_slice = &rest[..idx];
                 let after = &rest[idx + marker.len()..];
                 if let Some(end) = after.find('"') {
                     let candidate = &after[..end];
-                    if candidate.ends_with("YT-Wave-Music.exe") {
+                    let is_primary = candidate.ends_with("YT-Wave-Music.exe");
+                    let is_fallback = candidate.ends_with("ytm-desktop.exe") && exe_url.is_none();
+                    if is_primary || is_fallback {
                         exe_url = Some(candidate.to_string());
-                        break;
-                    }
-                    if candidate.ends_with("ytm-desktop.exe") && exe_url.is_none() {
-                        exe_url = Some(candidate.to_string());
+                        // Look for "digest":"sha256:<64hex>" within the same asset JSON object
+                        let d_marker = "\"digest\":\"sha256:";
+                        let search_start = before_slice.len().saturating_sub(600);
+                        let window = &rest[search_start..idx];
+                        if let Some(di) = window.rfind(d_marker) {
+                            let da = &window[di + d_marker.len()..];
+                            if let Some(de) = da.find('"') {
+                                let h = &da[..de];
+                                if h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+                                    exe_sha256 = h.to_lowercase();
+                                }
+                            }
+                        }
+                        if is_primary {
+                            break;
+                        }
                     }
                     rest = &after[end + 1..];
                 } else {
@@ -1216,7 +1233,11 @@ mod updater {
             }
 
             if let Some(url) = exe_url {
-                let _ = proxy.send_event(UserEvent::UpdateAvailable { version: tag.clone(), url });
+                let _ = proxy.send_event(UserEvent::UpdateAvailable {
+                    version: tag.clone(),
+                    url,
+                    sha256: exe_sha256,
+                });
                 if manual {
                     let _ = proxy.send_event(UserEvent::UpdateCheckResult {
                         status: "available",
@@ -1227,7 +1248,26 @@ mod updater {
         });
     }
 
-    pub fn download_and_install(url: &str) -> bool {
+    fn file_sha256_hex(path: &std::path::Path) -> Option<String> {
+        let out = Command::new("certutil.exe")
+            .args(["-hashfile", path.to_str()?, "SHA256"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let clean = line.trim().replace(' ', "").to_lowercase();
+            if clean.len() == 64 && clean.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Some(clean);
+            }
+        }
+        None
+    }
+
+    pub fn download_and_install(url: &str, expected_sha256: &str) -> bool {
         let Ok(current_exe) = std::env::current_exe() else {
             return false;
         };
@@ -1240,7 +1280,7 @@ mod updater {
                 "-m",
                 "60",
                 "-H",
-                "User-Agent: ytm-desktop-updater",
+                "User-Agent: YT-Wave-Music-Updater",
                 "-o",
                 temp_exe.to_str().unwrap_or(""),
                 url,
@@ -1250,21 +1290,37 @@ mod updater {
 
         let Ok(status) = dl else { return false };
         if !status.success() {
+            let _ = std::fs::remove_file(&temp_exe);
             return false;
         }
         let Ok(meta) = std::fs::metadata(&temp_exe) else {
+            let _ = std::fs::remove_file(&temp_exe);
             return false;
         };
         if meta.len() < 100_000 {
+            let _ = std::fs::remove_file(&temp_exe);
             return false;
+        }
+
+        // Verify SHA-256 digest when provided by GitHub Release API
+        let expected = expected_sha256.trim().to_lowercase();
+        if expected.len() == 64 {
+            match file_sha256_hex(&temp_exe) {
+                Some(actual) if actual == expected => {}
+                _ => {
+                    let _ = std::fs::remove_file(&temp_exe);
+                    return false;
+                }
+            }
         }
 
         let pid = std::process::id();
         let src = temp_exe.to_string_lossy().replace('\'', "''");
         let dst = current_exe.to_string_lossy().replace('\'', "''");
+        let bak = format!("{}.bak", dst);
         let ps_cmd = format!(
-            "Wait-Process -Id {} -Timeout 15 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300; Move-Item -LiteralPath '{}' -Destination '{}' -Force; Start-Process -LiteralPath '{}'",
-            pid, src, dst, dst
+            "Wait-Process -Id {} -Timeout 15 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 300; try {{ if (Test-Path -LiteralPath '{}') {{ Copy-Item -LiteralPath '{}' -Destination '{}' -Force }}; Move-Item -LiteralPath '{}' -Destination '{}' -Force; Start-Process -LiteralPath '{}' }} catch {{ if (Test-Path -LiteralPath '{}') {{ Copy-Item -LiteralPath '{}' -Destination '{}' -Force; Start-Process -LiteralPath '{}' }} }}",
+            pid, dst, dst, bak, src, dst, dst, bak, bak, dst, dst
         );
 
         Command::new("powershell.exe")
@@ -2417,7 +2473,7 @@ fn main() -> wry::Result<()> {
     let mut last_track_title = String::new();
     let mut auto_hide_at: Option<std::time::Instant> = None;
     let mut notify_gen: u64 = 0;
-    let mut pending_update: Option<(String, String)> = None;
+    let mut pending_update: Option<(String, String, String)> = None;
     let mut last_battery_info: Option<(String, String, i32)> = None;
     let mut last_audio_devices: Vec<(String, String, bool)> = Vec::new();
     let mut pro_active = false;
@@ -2555,8 +2611,8 @@ fn main() -> wry::Result<()> {
                 #[cfg(windows)]
                 win_int.reregister_shell_ui();
             }
-            Event::UserEvent(UserEvent::UpdateAvailable { version, url }) => {
-                pending_update = Some((version.clone(), url));
+            Event::UserEvent(UserEvent::UpdateAvailable { version, url, sha256 }) => {
+                pending_update = Some((version.clone(), url, sha256));
                 if pro_active {
                     let _ = webview.evaluate_script(&format!(
                         "window.__ytmShowUpdate && window.__ytmShowUpdate({});",
@@ -2697,7 +2753,7 @@ fn main() -> wry::Result<()> {
                     if let Some(info) = last_battery_info.clone() {
                         let _ = main_proxy_for_timer.send_event(UserEvent::BatteryUpdate(Some(info)));
                     }
-                    if let Some((ref ver, _)) = pending_update {
+                    if let Some((ref ver, _, _)) = pending_update {
                         let _ = webview.evaluate_script(&format!(
                             "window.__ytmShowUpdate && window.__ytmShowUpdate({});",
                             json_escape_str(ver)
@@ -2743,9 +2799,9 @@ fn main() -> wry::Result<()> {
             }
             Event::UserEvent(UserEvent::DoUpdate) => {
                 if pro_active {
-                    if let Some((_ver, url)) = pending_update.clone() {
+                    if let Some((_ver, url, sha256)) = pending_update.clone() {
                         #[cfg(windows)]
-                        if updater::download_and_install(&url) {
+                        if updater::download_and_install(&url, &sha256) {
                             win_int.cleanup();
                             *control_flow = ControlFlow::Exit;
                         }

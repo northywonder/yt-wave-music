@@ -407,7 +407,7 @@
       const compObj = makeToggleRow("ytm-opt-comp", t0.compressor, t0.compressorSub);
       const discordObj = makeToggleRow("ytm-opt-discord", t0.discordRpc, t0.discordRpcSub);
 
-      const verLabel = el("span", { text: "YT Wave Music v1.2.0" });
+      const verLabel = el("span", { text: "YT Wave Music v1.3.0" });
       const checkUpdBtn = el("button", { class: "ytm-check-upd-btn", text: t0.checkUpd });
       checkUpdBtn.addEventListener("click", () => {
         const t = getT(loadSettings().lang);
@@ -1145,12 +1145,15 @@
             return;
           }
           try {
-            const frRes = await fetch(
-              `${BUILTIN_SB_URL}/rest/v1/friendships?or=(requester_nick.eq.${encodeURIComponent(s.friend_nick)},addressee_nick.eq.${encodeURIComponent(s.friend_nick)})&select=*`,
-              { headers: sbHeaders() }
-            );
-            const rels = await frRes.json();
-            if (!Array.isArray(rels) || rels.length === 0) {
+            const frRes = await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/get_my_friends`, {
+              method: "POST",
+              headers: sbHeaders(),
+              body: JSON.stringify({ p_nick: s.friend_nick, p_secret: s.device_secret || "" }),
+            });
+            const frData = frRes.ok ? await frRes.json().catch(() => null) : null;
+            const rels = frData && frData.ok && Array.isArray(frData.friendships) ? frData.friendships : [];
+            const profsAll = frData && frData.ok && Array.isArray(frData.profiles) ? frData.profiles : [];
+            if (rels.length === 0) {
               listEl.appendChild(el("div", { class: "ytm-fr-status", text: t.frEmpty }));
               return;
             }
@@ -1215,12 +1218,7 @@
             if (accepted.length > 0) {
               liveFriendNodes = [];
               const activeSyncNick = getListenAlongNick();
-              const inList = accepted.map((n) => encodeURIComponent(n)).join(",");
-              const prRes = await fetch(
-                `${BUILTIN_SB_URL}/rest/v1/profiles?nick=in.(${inList})&select=nick,current_title,current_artist,current_art,video_id,position_sec,duration_sec,is_playing,share_activity,updated_at`,
-                { headers: sbHeaders() }
-              );
-              const profs = await prRes.json();
+              const profs = profsAll;
               if (Array.isArray(profs)) {
                 const nowMs = Date.now();
                 const isEn = loadSettings().lang === "en";
@@ -1378,12 +1376,15 @@
           }
           if (Date.now() - lastSyncNavMs < 5000) return;
           try {
-            const resp = await fetch(
-              `${BUILTIN_SB_URL}/rest/v1/profiles?nick=eq.${encodeURIComponent(targetNick)}&select=nick,video_id,position_sec,duration_sec,is_playing,share_activity,updated_at`,
-              { headers: sbHeaders() }
-            );
-            const rows = await resp.json();
-            const p = Array.isArray(rows) ? rows[0] : null;
+            const s = loadSettings();
+            if (!s.friend_nick || !s.device_secret) return;
+            const resp = await fetch(`${BUILTIN_SB_URL}/rest/v1/rpc/get_friend_sync`, {
+              method: "POST",
+              headers: sbHeaders(),
+              body: JSON.stringify({ p_nick: s.friend_nick, p_secret: s.device_secret, p_target: targetNick }),
+            });
+            const data = resp.ok ? await resp.json().catch(() => null) : null;
+            const p = data && data.ok ? data.profile : null;
             if (!p || !p.share_activity) {
               setListenAlongNick("");
               return;

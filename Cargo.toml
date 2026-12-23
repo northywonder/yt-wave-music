@@ -1,6 +1,6 @@
 [package]
 name = "ytm-desktop"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 description = "YT Wave Music"
 
