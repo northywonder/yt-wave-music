@@ -1302,15 +1302,17 @@ mod updater {
             return false;
         }
 
-        // Verify SHA-256 digest when provided by GitHub Release API
+        // Strictly require a valid 64-hex SHA-256 digest from GitHub Release API
         let expected = expected_sha256.trim().to_lowercase();
-        if expected.len() == 64 {
-            match file_sha256_hex(&temp_exe) {
-                Some(actual) if actual == expected => {}
-                _ => {
-                    let _ = std::fs::remove_file(&temp_exe);
-                    return false;
-                }
+        if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
+            let _ = std::fs::remove_file(&temp_exe);
+            return false;
+        }
+        match file_sha256_hex(&temp_exe) {
+            Some(actual) if actual == expected => {}
+            _ => {
+                let _ = std::fs::remove_file(&temp_exe);
+                return false;
             }
         }
 
