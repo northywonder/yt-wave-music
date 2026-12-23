@@ -72,6 +72,8 @@ revoke select on table public.profiles from public, anon, authenticated;
 grant select (id, nick, current_title, current_artist, current_art, video_id, position_sec, duration_sec, is_playing, share_activity, updated_at)
   on table public.profiles to anon, authenticated;
 
+drop policy if exists profiles_public_select on public.profiles;
+drop policy if exists friendships_public_select on public.friendships;
 create policy profiles_public_select on public.profiles for select using (true);
 create policy friendships_public_select on public.friendships for select using (true);
 
@@ -92,7 +94,7 @@ declare
   v_nick text := lower(btrim(coalesce(p_nick, '')));
   v_secret text := btrim(coalesce(p_secret, ''));
 begin
-  if length(v_nick) < 3 or v_nick !~ '^[a-z0-9_]+$' or length(v_secret) < 12 then
+  if length(v_nick) < 3 or length(v_nick) > 24 or v_nick !~ '^[a-z0-9_]+$' or length(v_secret) < 12 then
     return jsonb_build_object('ok', false, 'error', 'invalid_input');
   end if;
   if exists (select 1 from public.profiles where nick = v_nick) then
@@ -141,10 +143,16 @@ begin
     where nick = v_nick;
   else
     update public.profiles
-    set current_title = case when p_share then coalesce(p_title, '') else '' end,
-        current_artist = case when p_share then coalesce(p_artist, '') else '' end,
-        current_art = case when p_share then coalesce(p_art, '') else '' end,
-        video_id = case when p_share then coalesce(p_video_id, '') else '' end,
+    set current_title = case when p_share then left(coalesce(p_title, ''), 300) else '' end,
+        current_artist = case when p_share then left(coalesce(p_artist, ''), 300) else '' end,
+        current_art = case
+          when p_share
+            and length(coalesce(p_art, '')) <= 500
+            and coalesce(p_art, '') ~ '^https://([a-z0-9-]+\.)*(googleusercontent\.com|ytimg\.com|ggpht\.com)/'
+          then p_art
+          else ''
+        end,
+        video_id = case when p_share then left(coalesce(p_video_id, ''), 20) else '' end,
         position_sec = case when p_share then greatest(0, coalesce(p_pos, 0)) else 0 end,
         duration_sec = case when p_share then greatest(0, coalesce(p_dur, 0)) else 0 end,
         is_playing = case when p_share then coalesce(p_playing, false) else false end,
