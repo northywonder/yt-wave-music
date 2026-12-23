@@ -407,7 +407,7 @@
       const compObj = makeToggleRow("ytm-opt-comp", t0.compressor, t0.compressorSub);
       const discordObj = makeToggleRow("ytm-opt-discord", t0.discordRpc, t0.discordRpcSub);
 
-      const verLabel = el("span", { text: "YT Wave Music v1.0.0" });
+      const verLabel = el("span", { text: "YT Wave Music v1.1.0" });
       const checkUpdBtn = el("button", { class: "ytm-check-upd-btn", text: t0.checkUpd });
       checkUpdBtn.addEventListener("click", () => {
         const t = getT(loadSettings().lang);
@@ -1028,15 +1028,81 @@
           listEl,
         ]);
 
+        const syncBannerText = el("span", { class: "ytm-fr-sync-text", text: "" });
+        const syncLeaveBtn = el("button", { class: "ytm-fr-sync-leave", type: "button", text: "Ayrıl" });
+        const syncBanner = el("div", { class: "ytm-fr-sync-banner" }, [
+          el("div", { class: "ytm-fr-sync-info" }, [
+            el("span", { class: "ytm-fr-sync-dot" }),
+            syncBannerText,
+          ]),
+          syncLeaveBtn,
+        ]);
+
         const fPanel = el("div", { id: "ytm-friends-panel" }, [
           el("div", { class: "ytm-fr-head" }, [fTitle, fClose]),
           frLockCard,
+          syncBanner,
           frNickCard,
           frAddCard,
           shareObj.row,
           frListCard,
         ]);
         document.body.appendChild(fPanel);
+
+        const LISTEN_ALONG_KEY = "ytm_wave_listen_along_nick";
+        let liveFriendNodes = [];
+        let lastSyncNavMs = 0;
+
+        function fmtSec(sec) {
+          const s = Math.max(0, Math.floor(sec || 0));
+          const m = Math.floor(s / 60);
+          const r = s % 60;
+          return m + ":" + (r < 10 ? "0" : "") + r;
+        }
+        function getListenAlongNick() {
+          try { return (localStorage.getItem(LISTEN_ALONG_KEY) || "").trim(); } catch (_) { return ""; }
+        }
+        function setListenAlongNick(nick) {
+          try {
+            if (nick) localStorage.setItem(LISTEN_ALONG_KEY, nick);
+            else localStorage.removeItem(LISTEN_ALONG_KEY);
+          } catch (_) {}
+          fBtn.classList.toggle("co-listening", !!nick);
+          updateSyncBannerUI(null);
+        }
+        function computeLivePos(p) {
+          const dur = Math.max(0, Number(p.duration_sec) || 0);
+          const base = Math.max(0, Number(p.position_sec) || 0);
+          if (!p.is_playing) return dur > 0 ? Math.min(base, dur) : base;
+          const updatedMs = p.updated_at ? Date.parse(p.updated_at) : 0;
+          const elapsed = updatedMs ? Math.max(0, (Date.now() - updatedMs) / 1000) : 0;
+          const pos = base + elapsed;
+          return dur > 0 ? Math.min(pos, dur) : pos;
+        }
+        function updateSyncBannerUI(profile) {
+          const nick = getListenAlongNick();
+          const lang = loadSettings().lang;
+          syncLeaveBtn.textContent = lang === "en" ? "Leave" : "Ayrıl";
+          if (!nick || !isProActive()) {
+            syncBanner.classList.remove("active");
+            fBtn.classList.remove("co-listening");
+            return;
+          }
+          fBtn.classList.add("co-listening");
+          syncBanner.classList.add("active");
+          const prefix = lang === "en" ? "Listening with " : "Eş dinleniyor: ";
+          if (profile && profile.duration_sec > 0) {
+            const pos = computeLivePos(profile);
+            syncBannerText.textContent = `${prefix}${nick} · ${fmtSec(pos)} / ${fmtSec(profile.duration_sec)}`;
+          } else {
+            syncBannerText.textContent = `${prefix}${nick}`;
+          }
+        }
+        syncLeaveBtn.addEventListener("click", () => {
+          setListenAlongNick("");
+          refreshFriends();
+        });
+        fBtn.classList.toggle("co-listening", !!getListenAlongNick());
 
         function renderFriendsProGate() {
           const active = isProActive();
@@ -1145,18 +1211,22 @@
             }
             fBtn.classList.toggle("has-invite", incomingCount > 0);
             if (accepted.length > 0) {
+              liveFriendNodes = [];
+              const activeSyncNick = getListenAlongNick();
               const inList = accepted.map((n) => encodeURIComponent(n)).join(",");
               const prRes = await fetch(
-                `${BUILTIN_SB_URL}/rest/v1/profiles?nick=in.(${inList})&select=nick,current_title,current_artist,current_art,is_playing,share_activity,updated_at`,
+                `${BUILTIN_SB_URL}/rest/v1/profiles?nick=in.(${inList})&select=nick,current_title,current_artist,current_art,video_id,position_sec,duration_sec,is_playing,share_activity,updated_at`,
                 { headers: sbHeaders() }
               );
               const profs = await prRes.json();
               if (Array.isArray(profs)) {
                 const nowMs = Date.now();
+                const isEn = loadSettings().lang === "en";
                 for (const p of profs) {
                   const lastMs = p.updated_at ? Date.parse(p.updated_at) : 0;
                   const isStale = !lastMs || (nowMs - lastMs) > 90000;
                   const isOnline = !isStale && p.share_activity;
+                  const isSyncing = activeSyncNick && activeSyncNick === p.nick;
                   const trackText = !isOnline
                     ? t.frOffline
                     : p.current_title
@@ -1165,20 +1235,73 @@
                   const artNode = (isOnline && p.current_art)
                     ? el("img", { class: "ytm-fr-art", src: p.current_art })
                     : el("div", { class: "ytm-fr-avatar", text: (p.nick || "?")[0].toUpperCase() });
+
+                  const metaChildren = [
+                    el("div", { class: "ytm-fr-nick-row" }, [
+                      el("div", { class: "ytm-fr-nick", text: p.nick }),
+                      isOnline && p.current_title
+                        ? el("span", {
+                            class: "ytm-fr-sync-tag",
+                            text: isSyncing
+                              ? (isEn ? "Syncing" : "Eş Dinleniyor")
+                              : (isEn ? "Listen Along" : "Eş Dinle"),
+                          })
+                        : null,
+                    ].filter(Boolean)),
+                    el("div", { class: "ytm-fr-track", text: trackText }),
+                  ];
+
+                  if (isOnline && p.current_title && p.duration_sec > 0) {
+                    const livePos = computeLivePos(p);
+                    const pct = Math.max(0, Math.min(100, (livePos / p.duration_sec) * 100));
+                    const fillEl = el("div", { class: "ytm-fr-prog-fill", style: `width:${pct.toFixed(1)}%` });
+                    const timeEl = el("span", {
+                      class: "ytm-fr-time",
+                      text: `${fmtSec(livePos)} / ${fmtSec(p.duration_sec)}`,
+                    });
+                    metaChildren.push(
+                      el("div", { class: "ytm-fr-prog-wrap" }, [
+                        el("div", { class: "ytm-fr-prog-bar" }, [fillEl]),
+                        timeEl,
+                      ])
+                    );
+                    liveFriendNodes.push({ p, fillEl, timeEl });
+                  }
+
                   const item = el("div", {
-                    class: "ytm-fr-item",
+                    class: "ytm-fr-item" + (isSyncing ? " syncing" : ""),
                     style: isOnline ? "" : "opacity: 0.62;",
                   }, [
                     artNode,
-                    el("div", { class: "ytm-fr-meta" }, [
-                      el("div", { class: "ytm-fr-nick", text: p.nick }),
-                      el("div", { class: "ytm-fr-track", text: trackText }),
-                    ]),
+                    el("div", { class: "ytm-fr-meta" }, metaChildren),
                   ]);
                   if (isOnline && p.current_title) {
                     item.addEventListener("click", () => {
-                      const q = encodeURIComponent(`${p.current_title} ${p.current_artist || ""}`);
-                      window.location.href = `https://music.youtube.com/search?q=${q}`;
+                      if (isSyncing) {
+                        setListenAlongNick("");
+                        refreshFriends();
+                        return;
+                      }
+                      if (p.video_id) {
+                        setListenAlongNick(p.nick);
+                        const myState = getMediaState();
+                        const targetPos = Math.floor(computeLivePos(p));
+                        if (myState.videoId !== p.video_id) {
+                          lastSyncNavMs = Date.now();
+                          window.location.href = `https://music.youtube.com/watch?v=${encodeURIComponent(p.video_id)}&t=${targetPos}s`;
+                        } else {
+                          const v = document.querySelector("video");
+                          if (v) {
+                            if (Math.abs(v.currentTime - targetPos) > 2.5) v.currentTime = targetPos;
+                            if (p.is_playing) v.play().catch(() => {});
+                            else v.pause();
+                          }
+                        }
+                        refreshFriends();
+                      } else {
+                        const q = encodeURIComponent(`${p.current_title} ${p.current_artist || ""}`);
+                        window.location.href = `https://music.youtube.com/search?q=${q}`;
+                      }
                     });
                   }
                   listEl.appendChild(item);
@@ -1208,6 +1331,9 @@
                   current_title: s.share_activity ? state.title : "",
                   current_artist: s.share_activity ? state.artist : "",
                   current_art: s.share_activity ? state.thumbnail : "",
+                  video_id: s.share_activity ? (state.videoId || "") : "",
+                  position_sec: s.share_activity ? Math.max(0, Math.floor(state.currentTime || 0)) : 0,
+                  duration_sec: s.share_activity ? Math.max(0, Math.floor(state.duration || 0)) : 0,
                   is_playing: s.share_activity ? state.isPlaying : false,
                   share_activity: Boolean(s.share_activity),
                   updated_at: new Date().toISOString(),
@@ -1223,6 +1349,65 @@
           if (!isProActive()) return;
           publishMyPresence(getMediaState(), true);
         }, 30000);
+
+        // Smooth 1s local tick for friend playback timestamps (zero extra network requests)
+        setInterval(() => {
+          if (!fPanel.classList.contains("open") || !isProActive()) return;
+          for (const node of liveFriendNodes) {
+            if (!node.p.is_playing || !node.p.duration_sec) continue;
+            const pos = computeLivePos(node.p);
+            const pct = Math.max(0, Math.min(100, (pos / node.p.duration_sec) * 100));
+            node.fillEl.style.width = `${pct.toFixed(1)}%`;
+            node.timeEl.textContent = `${fmtSec(pos)} / ${fmtSec(node.p.duration_sec)}`;
+          }
+        }, 1000);
+
+        // Real-time Listen Along (Eş Dinleme) sync loop (every 4s while active)
+        setInterval(async () => {
+          const targetNick = getListenAlongNick();
+          if (!targetNick || !isProActive()) {
+            updateSyncBannerUI(null);
+            return;
+          }
+          if (Date.now() - lastSyncNavMs < 5000) return;
+          try {
+            const resp = await fetch(
+              `${BUILTIN_SB_URL}/rest/v1/profiles?nick=eq.${encodeURIComponent(targetNick)}&select=nick,video_id,position_sec,duration_sec,is_playing,share_activity,updated_at`,
+              { headers: sbHeaders() }
+            );
+            const rows = await resp.json();
+            const p = Array.isArray(rows) ? rows[0] : null;
+            if (!p || !p.share_activity) {
+              setListenAlongNick("");
+              return;
+            }
+            const lastMs = p.updated_at ? Date.parse(p.updated_at) : 0;
+            if (!lastMs || (Date.now() - lastMs) > 90000) {
+              setListenAlongNick("");
+              return;
+            }
+            updateSyncBannerUI(p);
+            if (!p.video_id) return;
+            const myState = getMediaState();
+            const targetPos = computeLivePos(p);
+            if (myState.videoId !== p.video_id) {
+              lastSyncNavMs = Date.now();
+              window.location.href = `https://music.youtube.com/watch?v=${encodeURIComponent(p.video_id)}&t=${Math.floor(targetPos)}s`;
+              return;
+            }
+            const v = document.querySelector("video");
+            if (v) {
+              if (Math.abs(v.currentTime - targetPos) > 3.5) {
+                v.currentTime = targetPos;
+              }
+              if (p.is_playing && v.paused) {
+                v.play().catch(() => {});
+              } else if (!p.is_playing && !v.paused) {
+                v.pause();
+              }
+            }
+          } catch (_) {}
+        }, 4000);
 
         // Mark offline immediately if page unloads / app exits
         window.__ytmMarkOffline = () => {
@@ -1576,7 +1761,17 @@
     const isPlaying = Boolean(video && !video.paused && !video.ended);
     const currentTime = video && isFinite(video.currentTime) ? Math.floor(video.currentTime) : 0;
     const duration = video && isFinite(video.duration) && video.duration > 0 ? Math.floor(video.duration) : 0;
-    return { title, artist, album, thumbnail, isPlaying, currentTime, duration };
+    let videoId = "";
+    try {
+      videoId = new URLSearchParams(window.location.search).get("v") || "";
+      if (!videoId) {
+        const mp = document.querySelector("#movie_player");
+        if (mp && typeof mp.getVideoData === "function") {
+          videoId = (mp.getVideoData() && mp.getVideoData().video_id) || "";
+        }
+      }
+    } catch (_) {}
+    return { title, artist, album, thumbnail, isPlaying, currentTime, duration, videoId };
   }
 
   let lastAmbientUrl = "";
